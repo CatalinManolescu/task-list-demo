@@ -64,3 +64,40 @@ framework, no bundler, no build step.
   a new ADR.
 - CSRF requires sameSite cookie policy (plus origin checks if needed) rather
   than the token-based default; addressed in the hardening milestone.
+## ADR-003 — SQLite-backed session store for @fastify/session
+
+**Status:** accepted
+**Date:** 2026-12-27
+
+**Context**
+ADR-002 chose @fastify/session with server-side session storage to keep the
+zero-external-services property. @fastify/session v11 ships only an
+in-memory store (explicitly discouraged for production because it leaks
+memory and does not survive restarts). A SQLite store was needed.
+
+**Decision**
+Implement a small custom store (`src/sessionStore.js`) on better-sqlite3 with
+a `sessions` table (sid TEXT PK, data TEXT, expires INTEGER), created by
+migration 1 in `src/schema.js`. It implements the full store contract
+required by @fastify/session v11: `set`, `get`, `compareAndSet` (with
+`__fastifySessionMetadata.generation` checking and `ENOENT` errors), and
+`destroy`.
+
+**Rationale**
+- The package's bundled SQLite store (`@fastify/session/store/sqlite`) is not
+  present in the installed version (v11.2.2 ships no sqlite store; only an
+  in-memory default), so a custom store was the only zero-external-service
+  option.
+- better-sqlite3 is already a hard dependency and synchronous, so the store
+  stays trivial (~100 lines) with no new packages.
+- Sessions live in the same database file as users — one backup unit, and
+  sessions survive restarts (verified by an integration test that closes and
+  reopens the file).
+- Rolling 7-day expiry: the store re-stamps a 7-day TTL on every save; the
+  cookie itself rolls per response via @fastify/session's rolling default.
+
+**Consequences**
+- Session garbage for expired rows is lazy (rows are overwritten or deleted
+  on use); a periodic cleanup can be added in m4 if needed.
+- If the app ever moves off single-process SQLite, the store interface must
+  move with it (same constraint as ADR-001).

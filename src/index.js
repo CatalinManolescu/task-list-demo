@@ -5,7 +5,7 @@ import { buildServer } from './server.js';
 import { createDb } from './db.js';
 
 const db = createDb(config.dbPath);
-const app = buildServer();
+const app = buildServer({ db, config });
 
 async function start() {
   try {

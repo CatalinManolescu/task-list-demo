@@ -23,7 +23,7 @@ better-sqlite3 storage, static vanilla HTML/CSS/JS frontend served by the backen
 - `npm test`
 - `node -e "import('./src/server.js').then(async m => { const a = m.buildServer({}); await a.ready(); await a.close(); console.log('ok') })"`
 
-### m2-auth — pending
+### m2-auth — ✅ done
 
 **Scope**
 - User registration and login endpoints (zod-validated input, argon2 password hashing).
