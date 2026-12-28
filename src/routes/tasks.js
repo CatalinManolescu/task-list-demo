@@ -26,13 +26,18 @@ const patchTaskSchema = z.object({
   due_at: dueAtSchema.nullable().optional()
 });
 
+const LIST_DEFAULT_LIMIT = 100;
+const LIST_MAX_LIMIT = 500;
+
 const listQuerySchema = z.object({
   status: z.enum(STATUSES).optional(),
   priority: z.enum(PRIORITIES).optional(),
   search: z.string().max(200).optional(),
   includeDone: z.enum(['true', 'false']).optional(),
   sort: z.enum(SORTS).optional(),
-  order: z.enum(ORDERS).optional()
+  order: z.enum(ORDERS).optional(),
+  limit: z.coerce.number().int().min(1).max(LIST_MAX_LIMIT).optional(),
+  offset: z.coerce.number().int().min(0).optional()
 });
 
 function validationErrorReply(reply, error) {
@@ -76,17 +81,21 @@ export default async function tasksRoutes(app, opts) {
       if (!parsed.success) {
         return validationErrorReply(reply, parsed.error);
       }
-      const { status, priority, search, includeDone, sort, order } =
+      const { status, priority, search, includeDone, sort, order, limit, offset } =
         parsed.data;
-      const list = tasks.list(request.user.id, {
+      const filters = {
         status,
         priority,
         search: search || undefined,
         includeDone: includeDone !== 'false',
         sort,
-        order
-      });
-      return { tasks: list };
+        order,
+        limit: limit ?? LIST_DEFAULT_LIMIT,
+        offset: offset ?? 0
+      };
+      const list = tasks.list(request.user.id, filters);
+      const total = tasks.count(request.user.id, filters);
+      return { tasks: list, total };
     }
   );
 

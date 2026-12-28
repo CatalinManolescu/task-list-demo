@@ -30,19 +30,30 @@ function escapeLike(term) {
 export function createTaskRepo(db) {
   return {
     /**
-     * List a user's tasks with optional filters and whitelisted sorting.
+     * Count a user's tasks with the same filters as `list` (for pagination).
      *
      * @param {number} userId
-     * @param {object} [filters]
-     * @param {string} [filters.status] todo|in_progress|done
-     * @param {string} [filters.priority] low|medium|high
-     * @param {string} [filters.search] LIKE %q% on title/description
-     * @param {boolean} [filters.includeDone] when false, exclude done tasks
-     * @param {string} [filters.sort] created_at|due_at|priority (whitelisted)
-     * @param {string} [filters.order] asc|desc
-     * @returns {Array<object>}
+     * @param {object} [filters] Same filter fields as `list` (without sort).
+     * @returns {number}
      */
-    list(userId, filters = {}) {
+    count(userId, filters = {}) {
+      const { where, params } = this._whereClause(userId, filters);
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM tasks WHERE ${where.join(' AND ')}`
+        )
+        .get(...params);
+      return row.n;
+    },
+
+    /**
+     * Build the WHERE clause + bound params shared by list() and count().
+     *
+     * @private
+     * @param {number} userId
+     * @param {object} filters
+     */
+    _whereClause(userId, filters) {
       const where = ['user_id = ?'];
       const params = [userId];
 
@@ -64,6 +75,28 @@ export function createTaskRepo(db) {
         const like = `%${escapeLike(filters.search)}%`;
         params.push(like, like);
       }
+
+      return { where, params };
+    },
+
+    /**
+     * List a user's tasks with optional filters, whitelisted sorting, and
+     * pagination.
+     *
+     * @param {number} userId
+     * @param {object} [filters]
+     * @param {string} [filters.status] todo|in_progress|done
+     * @param {string} [filters.priority] low|medium|high
+     * @param {string} [filters.search] LIKE %q% on title/description
+     * @param {boolean} [filters.includeDone] when false, exclude done tasks
+     * @param {string} [filters.sort] created_at|due_at|priority (whitelisted)
+     * @param {string} [filters.order] asc|desc
+     * @param {number} [filters.limit] Page size (default 100, capped by route).
+     * @param {number} [filters.offset] Rows to skip (default 0).
+     * @returns {Array<object>}
+     */
+    list(userId, filters = {}) {
+      const { where, params } = this._whereClause(userId, filters);
 
       // Whitelisted sort: unknown values fall back to created_at desc.
       const sortColumn = SORT_COLUMNS[filters.sort] ?? SORT_COLUMNS.created_at;
@@ -88,13 +121,19 @@ export function createTaskRepo(db) {
 
       const orderBy = `${sortExpr}, id ${order}`;
 
+      // LIMIT/OFFSET are bound parameters (not interpolated SQL); the route
+      // layer clamps them, the repo only guards against negatives.
+      const limit = Math.max(0, Math.trunc(filters.limit ?? 100));
+      const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+
       return db
         .prepare(
           `SELECT ${TASK_COLUMNS} FROM tasks
            WHERE ${where.join(' AND ')}
-           ORDER BY ${orderBy}`
+           ORDER BY ${orderBy}
+           LIMIT ? OFFSET ?`
         )
-        .all(...params);
+        .all(...params, limit, offset);
     },
 
     /**

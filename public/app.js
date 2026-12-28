@@ -149,6 +149,8 @@ async function loadTasks() {
   if (q) params.set('search', q);
   params.set('sort', 'created_at');
   params.set('order', 'desc');
+  // API supports limit/offset pagination (default limit 100, max 500).
+  // Progressive loading is a future refinement; for now one page is enough.
 
   const statusEl = $('list-status');
   const { ok, status, data } = await api(`/api/tasks?${params}`);

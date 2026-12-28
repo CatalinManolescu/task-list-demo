@@ -39,10 +39,22 @@ export function validateSessionSecret(nodeEnv, sessionSecret) {
 }
 
 /**
+ * Parse a positive integer environment value, falling back to a default.
+ *
+ * @param {string | undefined} raw
+ * @param {number} fallback
+ * @returns {number}
+ */
+function positiveInt(raw, fallback) {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
+}
+
+/**
  * Build a config object from an env-like object (defaults to process.env).
  *
  * @param {NodeJS.ProcessEnv} [env]
- * @returns {{ port: number, host: string, sessionSecret: string, nodeEnv: string, dbPath: string }}
+ * @returns {{ port: number, host: string, sessionSecret: string, nodeEnv: string, dbPath: string, logLevel: string, rateLimitMax: number, rateLimitTimeWindowMs: number, sessionTtlDays: number, sessionGcIntervalMs: number }}
  */
 export function loadConfig(env = process.env) {
   const config = {
@@ -50,7 +62,17 @@ export function loadConfig(env = process.env) {
     host: env.HOST ?? '0.0.0.0',
     sessionSecret: resolveSessionSecret(env),
     nodeEnv: env.NODE_ENV ?? 'development',
-    dbPath: env.DB_PATH ?? 'data/tasks.db'
+    dbPath: env.DB_PATH ?? 'data/tasks.db',
+    logLevel: env.LOG_LEVEL ?? 'info',
+    // Moderate global API limit (per IP); auth routes carry stricter
+    // per-route limits (see routes/auth.js).
+    rateLimitMax: positiveInt(env.RATE_LIMIT_MAX, 300),
+    rateLimitTimeWindowMs: positiveInt(env.RATE_LIMIT_TIME_WINDOW_MS, 60_000),
+    // Rolling session lifetime; the session store re-stamps this on every
+    // save, so active sessions slide forward and idle ones expire.
+    sessionTtlDays: positiveInt(env.SESSION_TTL_DAYS, 7),
+    // Expired-session sweep cadence; 0 disables (tests use this).
+    sessionGcIntervalMs: positiveInt(env.SESSION_GC_INTERVAL_MS, 60 * 60 * 1000)
   };
   validateSessionSecret(config.nodeEnv, config.sessionSecret);
   return config;

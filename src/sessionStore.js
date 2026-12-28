@@ -16,7 +16,8 @@
  * Missing/stale generations must produce an error with `code = 'ENOENT'`.
  */
 
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, rolling
+const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days, rolling
+const DEFAULT_GC_INTERVAL_MS = 60 * 60 * 1000; // sweep expired rows hourly
 
 function generationOf(session, fallbackId) {
   return session?.__fastifySessionMetadata?.generation ?? fallbackId;
@@ -25,9 +26,16 @@ function generationOf(session, fallbackId) {
 /**
  * @param {import('better-sqlite3').Database} db A migrated database handle
  *   (migration 1 creates the `sessions` table).
- * @returns {{ set: Function, get: Function, compareAndSet: Function, destroy: Function }}
+ * @param {object} [opts]
+ * @param {number} [opts.ttlMs] Rolling session TTL (default 7 days).
+ * @param {number} [opts.gcIntervalMs] Expired-session sweep interval;
+ *   0 disables the timer (tests). Defaults to 1 hour.
+ * @returns {{ set: Function, get: Function, compareAndSet: Function, destroy: Function, gc: Function, close: Function }}
  */
-export function createSessionStore(db) {
+export function createSessionStore(db, opts = {}) {
+  const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
+  const gcIntervalMs = opts.gcIntervalMs ?? DEFAULT_GC_INTERVAL_MS;
+
   const insertStmt = db.prepare(
     'INSERT OR REPLACE INTO sessions (sid, data, expires) VALUES (?, ?, ?)'
   );
@@ -36,8 +44,9 @@ export function createSessionStore(db) {
   );
   const selectStmt = db.prepare('SELECT data FROM sessions WHERE sid = ?');
   const deleteStmt = db.prepare('DELETE FROM sessions WHERE sid = ?');
-
-  const ttlMs = SESSION_TTL_MS;
+  const deleteExpiredStmt = db.prepare(
+    'DELETE FROM sessions WHERE expires <= ?'
+  );
 
   function serialize(session) {
     return {
@@ -52,7 +61,31 @@ export function createSessionStore(db) {
     return err;
   }
 
+  /**
+   * Delete expired session rows. Exposed for tests; the periodic timer below
+   * calls it. Returns the number of rows removed.
+   */
+  function gc() {
+    return deleteExpiredStmt.run(Date.now()).changes;
+  }
+
+  // Periodic sweep of expired rows. unref() so the timer never holds the
+  // process open; pass gcIntervalMs: 0 to disable (tests).
+  let timer = null;
+  if (gcIntervalMs > 0) {
+    timer = setInterval(gc, gcIntervalMs);
+    timer.unref();
+  }
+
   return {
+    gc,
+
+    close() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    },
     set(sessionStoreId, session, callback) {
       try {
         const { data, expires } = serialize(session);

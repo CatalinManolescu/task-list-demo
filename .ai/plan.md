@@ -59,7 +59,7 @@ better-sqlite3 storage, static vanilla HTML/CSS/JS frontend served by the backen
 **Verification**
 - `npm test`; manual browser walkthrough of the full flow.
 
-### m4-hardening — pending
+### m4-hardening — ✅ done
 
 **Scope**
 - `@fastify/rate-limit` on auth and API routes.
@@ -76,6 +76,26 @@ better-sqlite3 storage, static vanilla HTML/CSS/JS frontend served by the backen
 
 **Verification**
 - `npm test`; rate-limit and cookie-flag checks (curl/manual).
+
+**Delivered (2026-12-28)**
+- Security headers (CSP, nosniff, DENY framing, no-referrer, permissions-
+  policy) via `src/security.js` onSend hook; frontend is fully external
+  (no inline scripts/styles), CSP-clean.
+- CSRF defense-in-depth: Origin-host check on cookie-authed mutating
+  `/api/*` requests (ADR-004).
+- Global API rate limit (300/min per IP by default, `RATE_LIMIT_MAX`),
+  `/health` excluded, stricter per-route auth limits kept; 429 returns
+  JSON `{error}`.
+- Central `setErrorHandler` + `setNotFoundHandler`: JSON `{error}` shape
+  everywhere (unmatched routes normalized to `{ error: 'not found' }`,
+  no Fastify default-shape leakage), request ids in error logs, generic
+  500 in production.
+- Pino logger with redacted `authorization`/`cookie` headers; off in tests.
+- Session store GC: hourly sweep of expired rows (unref'd timer,
+  `SESSION_GC_INTERVAL_MS`, 0 disables); TTL now `SESSION_TTL_DAYS`.
+- `GET /api/tasks` pagination: `limit` (default 100, max 500) and `offset`,
+  response now `{tasks, total}`; frontend unchanged (single page).
+- `.env.example` documenting all env vars.
 
 ### m5-tests — pending
 

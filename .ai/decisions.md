@@ -101,3 +101,48 @@ required by @fastify/session v11: `set`, `get`, `compareAndSet` (with
   on use); a periodic cleanup can be added in m4 if needed.
 - If the app ever moves off single-process SQLite, the store interface must
   move with it (same constraint as ADR-001).
+
+## ADR-004 — CSRF defense-in-depth: Origin header check on cookie-authed API mutations
+
+**Status:** accepted
+**Date:** 2026-12-28
+
+**Context**
+ADR-002 uses session cookies with `SameSite=Lax`. Lax blocks the classic
+cross-site attack (a third-party form POST or auto-submitting form does not
+carry the cookie), so the session cookie alone is already a reasonable CSRF
+defense for this API. However, defense-in-depth was requested for the
+hardening milestone: Lax's guarantees have historically varied across
+browsers, and a same-site-subdomain XSS or an old browser could bypass it.
+
+**Decision**
+Add a Fastify `onRequest` hook (`src/security.js`) that, for mutating methods
+(POST/PATCH/DELETE) on `/api/*`, rejects with 403 JSON when the request
+carries a session cookie **and** an `Origin` header whose normalized
+`hostname:port` (empty ports resolved to the protocol default, 80/443)
+differs from the request's `hostname:port` (from the Host header). The same
+hook file sets the CSP and standard security response headers.
+
+**Rationale**
+- Browsers always send `Origin` on cross-origin fetch/XHR and on form posts;
+  same-origin requests send a matching `Origin` (or none). Checking Origin
+  against the Host header is the standard token-less CSRF mitigation and
+  needs no new dependencies or schema changes.
+- Requests without an `Origin` header are non-browser clients (curl, server-
+  to-server) which have no cookie jar to weaponize; blocking them would
+  break legitimate API use. The cookie + SameSite=Lax remains the primary
+  browser defense; the Origin check catches what Lax misses.
+- Comparing full `hostname:port` (scheme-stripped, with empty ports
+  normalized to 80/443) avoids accidentally allowing a different port on
+  another hostname, and makes `localhost` and `localhost:80` compare equal.
+- An unparseable `Origin` value is rejected outright — it is never produced
+  by conforming browsers.
+
+**Consequences**
+- Legitimate cross-origin embedders (none today — the frontend is same-origin
+  by ADR-002) would need an explicit allowlist.
+- The check runs only when a session cookie is present, so pre-login public
+  endpoints and health checks are unaffected (they still have their own
+  rate limits).
+- Tests cover both the reject (mismatched Origin → 403) and allow
+  (matching Origin → 201/200) paths.

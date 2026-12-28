@@ -12,6 +12,7 @@ import { runMigrations } from './schema.js';
 import { createSessionStore } from './sessionStore.js';
 import { createUserRepo, toPublicUser } from './users.js';
 import { createTaskRepo } from './tasks/repo.js';
+import { registerSecurity } from './security.js';
 import authRoutes from './routes/auth.js';
 import tasksRoutes from './routes/tasks.js';
 
@@ -39,39 +40,77 @@ export function buildServer(opts = {}) {
   const logger =
     opts.disableLogger || isTest
       ? false
-      : opts.logger ?? { level: process.env.LOG_LEVEL ?? 'info' };
+      : opts.logger ?? {
+          level: config.logLevel,
+          // Never log credential material, even at higher log levels.
+          redact: ['req.headers.authorization', 'req.headers.cookie']
+        };
 
+  // Fastify's default genReqId is enabled (crypto.randomUUID); request ids
+  // are included in error logs below.
   const app = Fastify({ logger });
 
   const db = opts.db ?? createDb(':memory:');
   runMigrations(db);
 
+  // Expose the db handle for tests/introspection (documented by the m5
+  // suites); lifecycle remains owned by the caller of buildServer.
+  app.decorate('db', db);
+
   app.register(cookie);
 
+  // Tolerate injected test configs that omit the newer fields.
+  const sessionTtlDays = config.sessionTtlDays ?? 7;
+  const rateLimitMax = config.rateLimitMax ?? 300;
+  const rateLimitTimeWindowMs = config.rateLimitTimeWindowMs ?? 60_000;
+  const sessionTtlMs = sessionTtlDays * 24 * 60 * 60 * 1000;
   app.register(session, {
     secret: config.sessionSecret,
-    store: createSessionStore(db),
+    store: createSessionStore(db, {
+      ttlMs: sessionTtlMs,
+      gcIntervalMs: config.sessionGcIntervalMs
+    }),
     cookie: {
       path: '/',
       httpOnly: true,
       sameSite: 'lax',
       secure: config.nodeEnv === 'production',
-      // 7 days absolute expiry. The cookie itself rolls on each response
-      // (rolling defaults to true); the store re-stamps its TTL on every
-      // save, so active sessions slide forward, idle ones expire.
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      // Absolute expiry matching the session TTL. The cookie itself rolls on
+      // each response (rolling defaults to true); the store re-stamps its TTL
+      // on every save, so active sessions slide forward, idle ones expire.
+      maxAge: sessionTtlMs,
+      expires: new Date(Date.now() + sessionTtlMs)
     },
     saveUninitialized: false
   });
 
-  // Basic per-IP limit on auth endpoints (tuned further in m4).
-  // CSRF protection hooks in here as well during m4 hardening.
+  // Per-IP limits: a moderate global API limit (300/min by default, /health
+  // excluded) on top of the stricter per-route auth limits below. global:false
+  // keeps every route opt-in, so /health and static assets are unmetered.
   app.register(rateLimit, {
     global: false,
-    max: 30,
-    timeWindow: '1 minute'
+    max: rateLimitMax,
+    timeWindow: rateLimitTimeWindowMs
   });
+  // global:false leaves every route unmetered unless it opts in, so stamp
+  // the global default onto routes that carry no rateLimit config of their
+  // own — except /health, which stays exempt. Routes with an explicit
+  // config.rateLimit (auth) keep their stricter limits.
+  app.addHook('onRoute', (routeOptions) => {
+    if (routeOptions.config?.rateLimit !== undefined) {
+      return;
+    }
+    routeOptions.config = {
+      ...routeOptions.config,
+      rateLimit:
+        routeOptions.url === '/health'
+          ? false
+          : { max: rateLimitMax, timeWindow: rateLimitTimeWindowMs }
+    };
+  });
+
+  // Security headers + CSRF origin check (see src/security.js, ADR-004).
+  registerSecurity(app);
 
   // Auth guard: rejects unauthenticated requests with 401 JSON. Routes use
   // `preHandler: app.requireAuth`. Loads the user row onto request.user.
@@ -98,9 +137,44 @@ export function buildServer(opts = {}) {
 
   app.get('/health', async () => ({ status: 'ok' }));
 
+  // Unknown routes: normalize Fastify's default 404 ({message, error,
+  // statusCode}) to the app-wide { error } shape. Without this, the error
+  // handler below never sees unmatched routes and the default shape leaks.
+  app.setNotFoundHandler((request, reply) => {
+    return reply.code(404).send({ error: 'not found' });
+  });
+
   const tasks = createTaskRepo(db);
   app.register(authRoutes, { users });
   app.register(tasksRoutes, { tasks });
+
+  // Consistent JSON error shape: { error: message } everywhere, with the
+  // request id included in error logs. 4xx errors (404s, fastify schema
+  // validation, rate-limit 429s) keep their messages; 5xx internals are
+  // logged with the request id and masked in production.
+  app.setErrorHandler((error, request, reply) => {
+    const statusCode = error.statusCode ?? 500;
+
+    if (statusCode < 500) {
+      // Keep Fastify's `code` alongside the consistent { error } message —
+      // existing clients and tests read `code` for parser errors like
+      // FST_ERR_CTP_INVALID_JSON_BODY. Fastify's own `statusCode` field is
+      // deliberately dropped in favor of the HTTP status line, so the body
+      // stays exactly { error, code? } and never carries a stale copy.
+      const body = { error: error.message };
+      if (error.code) {
+        body.code = error.code;
+      }
+      return reply.code(statusCode).send(body);
+    }
+
+    request.log.error({ err: error, reqId: request.id }, 'request failed');
+    if (config.nodeEnv === 'production') {
+      return reply.code(500).send({ error: 'internal server error' });
+    }
+    // Development/test: keep the useful message, never the stack.
+    return reply.code(500).send({ error: error.message });
+  });
 
   return app;
 }
