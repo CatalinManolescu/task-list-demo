@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Task List</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <h1>Task List</h1>
+    <div id="user-bar" class="user-bar" hidden>
+      <span id="user-name"></span>
+      <button type="button" id="logout-btn" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Auth view: login / register -->
+    <section id="auth-view" aria-labelledby="auth-heading">
+      <h2 id="auth-heading" tabindex="-1">Sign in</h2>
+
+      <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+        <button type="button" id="tab-login" role="tab" aria-selected="true" aria-controls="login-form">Log in</button>
+        <button type="button" id="tab-register" role="tab" aria-selected="false" aria-controls="register-form">Register</button>
+      </div>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" name="email" type="email" autocomplete="email" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <p class="form-error" id="login-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary">Log in</button>
+      </form>
+
+      <form id="register-form" novalidate hidden>
+        <div class="field">
+          <label for="register-name">Name</label>
+          <input id="register-name" name="name" type="text" autocomplete="name" required />
+        </div>
+        <div class="field">
+          <label for="register-email">Email</label>
+          <input id="register-email" name="email" type="email" autocomplete="email" required />
+        </div>
+        <div class="field">
+          <label for="register-password">Password</label>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" required minlength="8" />
+        </div>
+        <p class="form-error" id="register-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary">Create account</button>
+      </form>
+    </section>
+
+    <!-- Task view -->
+    <section id="task-view" hidden>
+      <form id="create-form" aria-labelledby="create-heading" novalidate>
+        <h2 id="create-heading" tabindex="-1">Add a task</h2>
+        <div class="field">
+          <label for="task-title">Title</label>
+          <input id="task-title" name="title" type="text" maxlength="200" required />
+        </div>
+        <div class="field">
+          <label for="task-description">Description</label>
+          <textarea id="task-description" name="description" maxlength="5000" rows="2"></textarea>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="task-priority">Priority</label>
+            <select id="task-priority" name="priority">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="task-due">Due date</label>
+            <input id="task-due" name="due_at" type="datetime-local" />
+          </div>
+        </div>
+        <p class="form-error" id="create-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary">Add task</button>
+      </form>
+
+      <div class="list-controls">
+        <nav aria-label="Filter tasks by status">
+          <ul class="filter-buttons" id="status-filters">
+            <li><button type="button" data-status="" aria-pressed="true">All</button></li>
+            <li><button type="button" data-status="todo" aria-pressed="false">To do</button></li>
+            <li><button type="button" data-status="in_progress" aria-pressed="false">In progress</button></li>
+            <li><button type="button" data-status="done" aria-pressed="false">Done</button></li>
+          </ul>
+        </nav>
+        <div class="field search-field">
+          <label for="search-input">Search</label>
+          <input id="search-input" type="search" placeholder="Search title or description" />
+        </div>
+      </div>
+
+      <p id="list-status" class="list-status">Loading…</p>
+      <ul id="task-list" class="task-list" aria-label="Your tasks"></ul>
+    </section>
+  </main>
+
+  <!-- Edit modal -->
+  <dialog id="edit-dialog" aria-labelledby="edit-heading">
+    <form id="edit-form" method="dialog" novalidate>
+      <h2 id="edit-heading">Edit task</h2>
+      <div class="field">
+        <label for="edit-title">Title</label>
+        <input id="edit-title" name="title" type="text" maxlength="200" required />
+      </div>
+      <div class="field">
+        <label for="edit-description">Description</label>
+        <textarea id="edit-description" name="description" maxlength="5000" rows="3"></textarea>
+      </div>
+      <div class="form-row">
+        <div class="field">
+          <label for="edit-status">Status</label>
+          <select id="edit-status" name="status">
+            <option value="todo">To do</option>
+            <option value="in_progress">In progress</option>
+            <option value="done">Done</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="edit-priority">Priority</label>
+          <select id="edit-priority" name="priority">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="edit-due">Due date</label>
+        <input id="edit-due" name="due_at" type="datetime-local" />
+      </div>
+      <p class="form-error" id="edit-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="edit-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" id="edit-save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Announcements for screen readers -->
+  <div id="live-region" class="visually-hidden" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

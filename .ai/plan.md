@@ -41,7 +41,7 @@ better-sqlite3 storage, static vanilla HTML/CSS/JS frontend served by the backen
 **Verification**
 - `npm test`; manual curl checks against a locally running server.
 
-### m3-tasks — pending
+### m3-tasks — ✅ done
 
 **Scope**
 - Task CRUD API (`/api/tasks`): create, list, get, update, delete — scoped to the owning user.

@@ -1,14 +1,21 @@
+import { fileURLToPath } from 'node:url';
+
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import session from '@fastify/session';
 import rateLimit from '@fastify/rate-limit';
+import staticFiles from '@fastify/static';
 
 import { loadConfig, validateSessionSecret } from './config.js';
 import { createDb } from './db.js';
 import { runMigrations } from './schema.js';
 import { createSessionStore } from './sessionStore.js';
 import { createUserRepo, toPublicUser } from './users.js';
+import { createTaskRepo } from './tasks/repo.js';
 import authRoutes from './routes/auth.js';
+import tasksRoutes from './routes/tasks.js';
+
+const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
 /**
  * Build a configured Fastify application instance.
@@ -81,9 +88,19 @@ export function buildServer(opts = {}) {
 
   app.decorate('toPublicUser', toPublicUser);
 
+  // Static frontend (public/), served last so API and auth routes win.
+  app.register(staticFiles, {
+    root: PUBLIC_DIR,
+    prefix: '/',
+    index: ['index.html'],
+    decorateReply: false
+  });
+
   app.get('/health', async () => ({ status: 'ok' }));
 
+  const tasks = createTaskRepo(db);
   app.register(authRoutes, { users });
+  app.register(tasksRoutes, { tasks });
 
   return app;
 }
