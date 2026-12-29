@@ -8,10 +8,15 @@
 </head>
 <body>
   <header class="site-header">
-    <h1>Task List</h1>
-    <div id="user-bar" class="user-bar" hidden>
-      <span id="user-name"></span>
-      <button type="button" id="logout-btn" class="btn btn-ghost">Log out</button>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="logo-mark" aria-hidden="true"></span>
+        <h1>Task List</h1>
+      </div>
+      <div id="user-bar" class="user-bar" hidden>
+        <span id="user-name"></span>
+        <button type="button" id="logout-btn" class="btn btn-ghost">Log out</button>
+      </div>
     </div>
   </header>
 
@@ -58,6 +63,7 @@
 
     <!-- Task view -->
     <section id="task-view" hidden>
+      <div class="task-grid">
       <form id="create-form" aria-labelledby="create-heading" novalidate>
         <h2 id="create-heading" tabindex="-1">Add a task</h2>
         <div class="field">
@@ -86,6 +92,7 @@
         <button type="submit" class="btn btn-primary">Add task</button>
       </form>
 
+      <div class="list-column">
       <div class="list-controls">
         <nav aria-label="Filter tasks by status">
           <ul class="filter-buttons" id="status-filters">
@@ -101,8 +108,10 @@
         </div>
       </div>
 
-      <p id="list-status" class="list-status">Loading…</p>
+      <p id="list-status" class="list-status" role="status">Loading…</p>
       <ul id="task-list" class="task-list" aria-label="Your tasks"></ul>
+      </div><!-- /.list-column -->
+      </div><!-- /.task-grid -->
     </section>
   </main>
 

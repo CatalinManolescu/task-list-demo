@@ -210,12 +210,13 @@ function renderTaskItem(task) {
   meta.className = 'task-meta';
 
   const priorityBadge = document.createElement('span');
-  priorityBadge.className = `badge${task.priority === 'high' ? ' badge-high' : ''}`;
+  priorityBadge.className = `badge badge-${task.priority}`;
   priorityBadge.textContent = `${task.priority} priority`;
   meta.append(priorityBadge);
 
   if (task.due_at) {
     const due = document.createElement('span');
+    due.className = 'badge due-chip';
     const d = new Date(task.due_at);
     due.textContent = Number.isNaN(d.getTime())
       ? task.due_at
