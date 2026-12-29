@@ -1,5 +1,51 @@
 # Task List
 
+Demo project for autonomous software development using an agent-based LLM workflow, powered by **Qwen4-35B-A3B (Q4)** and the [VS Code GitHub Copilot agent configuration](https://github.com/CatalinManolescu/llm-play/tree/main/docs/reference/vscode-github-copilot).
+
+## Prompt
+
+```markdown
+Design and implement a production-ready, multi-user task-list web application in this workspace.
+
+You have full autonomy over application design, UX, functionality, technology choices, architecture, tests, documentation, improvements, and milestones. Do not ask the user for input or approval on design decisions. Make reasonable, safe decisions independently and document assumptions and tradeoffs.
+
+Inspect the existing workspace first. Reuse suitable work where appropriate without overwriting unrelated examples.
+
+Requirements:
+- Tasks must persist across restarts and be accessible to authenticated users across sessions and devices.
+- Support multiple users with clearly defined ownership, access control, and any collaboration features you choose. Users must not access another user's data without authorization.
+- The application must run standalone without any external external dependencies.
+- Deliver an intuitive, accessible, responsive interface and a complete task-management workflow.
+- Design for production: secure defaults, validated inputs, safe handling of credentials and secrets, reliable data storage and migrations, appropriate error handling, logging, configuration, and operational guidance.
+- Use established, maintained security libraries and frameworks rather than inventing cryptographic or authentication mechanisms.
+- Add appropriate automated tests, including authorization and user-isolation cases, persistence, critical workflows, and relevant failure scenarios. Run the tests and other applicable checks; fix regressions.
+- Document setup, configuration, operation, deployment, backup and recovery, security considerations, and testing. Provide a clear local development path.
+- Do not claim production readiness without evidence. Explicitly document any remaining risks, limitations, or deployment steps that could not be verified.
+
+Planning and coordination:
+- Persist milestones and actionable tasks in `.ai/` for human review before implementation. Include scope, dependencies, acceptance criteria, verification steps, and status; update them as work progresses.
+- Record consequential design decisions and their rationale in `.ai/`.
+- Continue through implementation and verification rather than stopping after planning. Keep the persisted plan accurate when scope or sequencing changes.
+
+Version control:
+- Use Git locally only. Do not create or use a remote repository, push, or perform remote Git operations.
+- Initialize a local repository if needed.
+- Create clear, focused commits at useful review points, such as completed milestones.
+- Commit only changes related to this work; preserve unrelated existing changes and never commit secrets.
+
+Work in small, coherent increments. Preserve existing unrelated work. If an external dependency or permission blocks progress, pursue a safe alternative where possible and document the limitation rather than requesting user input.
+
+At completion, summarize what was delivered, the checks performed and their results, and any unresolved issues or manual steps.
+```
+
+## Result
+
+![alt text](demo.png)
+
+---
+
+## Description
+
 A multi-user task-list web app: a single Node.js process serves both a JSON
 API and a static vanilla HTML/CSS/JS frontend, backed by an embedded SQLite
 database. No external services, no build step, no bundler — `node src/index.js`
