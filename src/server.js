@@ -12,9 +12,11 @@ import { runMigrations } from './schema.js';
 import { createSessionStore } from './sessionStore.js';
 import { createUserRepo } from './users.js';
 import { createTaskRepo } from './tasks/repo.js';
+import { createTagRepo } from './tags/repo.js';
 import { registerSecurity } from './security.js';
 import authRoutes from './routes/auth.js';
 import tasksRoutes from './routes/tasks.js';
+import tagsRoutes from './routes/tags.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
@@ -157,8 +159,10 @@ export function buildServer(opts = {}) {
   });
 
   const tasks = createTaskRepo(db);
-  app.register(authRoutes, { users });
-  app.register(tasksRoutes, { tasks });
+  const tags = createTagRepo(db);
+  app.register(authRoutes, { users, session: sessionStore });
+  app.register(tasksRoutes, { tasks, tags });
+  app.register(tagsRoutes, { tags });
 
   // Consistent JSON error shape: { error: message } everywhere, with the
   // request id included in error logs. 4xx errors (404s, fastify schema

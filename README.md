@@ -64,18 +64,35 @@ is the whole deployment.
   title/description, whitelisted sorting (created_at, due_at with NULLs
   last, priority ranked semantically), pagination via `limit`/`offset`
   with a `total` count.
+- **Soft delete, undo & trash**: deleting a task moves it to a per-user
+  trash (`deleted_at`) with a ~5s undo toast in the UI, a trash view with
+  restore and permanent-delete, and a lazy 30-day retention sweep. Trashed
+  tasks are invisible to every list/count/get path.
+- **Account management**: change password (re-hashed with argon2; all
+  other sessions are revoked) and full account deletion with password
+  confirmation (FK cascade removes tasks, tags and sessions).
+- **Tags**: per-user tags with case-insensitive dedupe, chip input with
+  autocomplete on the create/edit forms, read-only chips on task items,
+  toggle-chip filtering with AND semantics (`GET /api/tasks?tags=a,b`),
+  and full-replace tag assignment via `PATCH`.
+- **CSV/JSON export**: `GET /api/tasks/export` buffers the caller's active
+  tasks as RFC 4180 CSV (with formula-injection escaping) or JSON; the UI
+  exports exactly the current view's filters.
 - **Static SPA frontend**: vanilla ES module, same-origin, CSP-clean (no
   inline scripts or styles), login/register, task creation, inline editing,
-  status toggling, deletion, status filter and debounced search.
+  status toggling, deletion with undo, sort/filter/pagination controls with
+  persisted view preferences, tag chips and filters, export buttons, and
+  account management.
 - **Hardening**: security response headers (CSP, nosniff, DENY framing,
   no-referrer, permissions-policy), CSRF Origin check on cookie-authed API
   mutations, per-IP rate limiting (stricter on auth routes), zod input
   validation everywhere, consistent JSON `{ error }` error shape, production
   error masking and session-secret fail-fast, pino logging with credential
   redaction.
-- **Tests**: 105 vitest integration tests (injected apps, in-memory or
+- **Tests**: 180 vitest integration tests (injected apps, in-memory or
   temp-file SQLite) covering auth, tasks, isolation, persistence, workflows,
-  malformed-input handling, hardening, and a smoke test.
+  soft delete/trash, account management, tags, export, malformed-input
+  handling, hardening, and a smoke test.
 
 ## Tech stack
 

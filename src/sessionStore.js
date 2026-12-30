@@ -69,6 +69,48 @@ export function createSessionStore(db, opts = {}) {
     return deleteExpiredStmt.run(Date.now()).changes;
   }
 
+  /**
+   * Current-session-aware user revocation (ADR-010). @fastify/session v11
+   * keeps the store key private (a symbol inside the Session object) and
+   * the cookie payload encrypted, so the route cannot hand us the current
+   * sid directly. Instead it stamps a fresh per-request nonce onto the
+   * session (saved by @fastify/session after the handler returns); the row
+   * carrying that nonce *is* the current session, and every other
+   * unexpired row of the user is revoked. Must be called after the
+   * response flushes the session. Returns the number of revoked rows.
+   *
+   * @param {number} userId
+   * @param {string} nonce Value stamped onto the current session payload.
+   */
+  function revokeOtherSessionsForUser(userId, nonce) {
+    return db
+      .prepare(
+        `DELETE FROM sessions
+          WHERE json_extract(data, '$.userId') = ?
+            AND (json_extract(data, '$.__currentNonce') IS NULL
+                 OR json_extract(data, '$.__currentNonce') != ?)
+            AND expires > ?`
+      )
+      .run(userId, nonce, Date.now()).changes;
+  }
+
+  /**
+   * Unconditional user revocation (account deletion, ADR-010): removes
+   * every session row of the user, including the one that triggered the
+   * deletion. Unlike revokeOtherSessionsForUser this is safe to call
+   * inline in a handler because no "current" session must survive.
+   *
+   * @param {number} userId
+   * @returns {number} Number of revoked rows.
+   */
+  function revokeAllSessionsForUser(userId) {
+    return db
+      .prepare(
+        `DELETE FROM sessions WHERE json_extract(data, '$.userId') = ?`
+      )
+      .run(userId).changes;
+  }
+
   // Periodic sweep of expired rows. unref() so the timer never holds the
   // process open; pass gcIntervalMs: 0 to disable (tests).
   let timer = null;
@@ -79,6 +121,8 @@ export function createSessionStore(db, opts = {}) {
 
   return {
     gc,
+    revokeOtherSessionsForUser,
+    revokeAllSessionsForUser,
 
     close() {
       if (timer) {

@@ -15,6 +15,10 @@
       </div>
       <div id="user-bar" class="user-bar" hidden>
         <span id="user-name"></span>
+        <!-- Export anchors (ADR-012): href rebuilt from current view filters
+             before each navigation; plain anchors send the session cookie. -->
+        <a id="export-csv-link" class="btn btn-ghost" href="/api/tasks/export?format=csv" download>Export CSV</a>
+        <a id="export-json-link" class="btn btn-ghost" href="/api/tasks/export?format=json" download>Export JSON</a>
         <button type="button" id="logout-btn" class="btn btn-ghost">Log out</button>
       </div>
     </div>
@@ -74,6 +78,15 @@
           <label for="task-description">Description</label>
           <textarea id="task-description" name="description" maxlength="5000" rows="2"></textarea>
         </div>
+        <div class="field">
+          <label for="create-tags-input">Tags</label>
+          <div class="chip-input" id="create-tags-chips">
+            <input id="create-tags-input" type="text" maxlength="50" autocomplete="off"
+                   placeholder="Add tag, press Enter" list="tag-suggestions"
+                   aria-describedby="create-tags-hint" />
+          </div>
+          <span id="create-tags-hint" class="visually-hidden">Press Enter or comma to add a tag, Backspace to remove the last one</span>
+        </div>
         <div class="form-row">
           <div class="field">
             <label for="task-priority">Priority</label>
@@ -106,12 +119,75 @@
           <label for="search-input">Search</label>
           <input id="search-input" type="search" placeholder="Search title or description" />
         </div>
+        <div class="field view-field">
+          <label for="priority-filter">Priority</label>
+          <select id="priority-filter" aria-label="Filter tasks by priority">
+            <option value="">All priorities</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+        <div class="field view-field">
+          <label for="sort-field">Sort by</label>
+          <select id="sort-field" aria-label="Sort tasks by field">
+            <option value="created_at" selected>Created</option>
+            <option value="due_at">Due date</option>
+            <option value="priority">Priority</option>
+          </select>
+        </div>
+        <div class="field view-field">
+          <label for="sort-order">Order</label>
+          <select id="sort-order" aria-label="Sort direction">
+            <option value="desc" selected>Descending</option>
+            <option value="asc">Ascending</option>
+          </select>
+        </div>
       </div>
 
+      <!-- Tag filter chips (m8.4 / ADR-011): toggles joined into the tags=
+           list param; hidden while the trash view is shown. -->
+      <div id="tag-filter-row" class="tag-filter-row" aria-label="Filter tasks by tags" hidden></div>
+
       <p id="list-status" class="list-status" role="status">Loading…</p>
+      <div class="list-view-switch">
+        <button type="button" id="trash-toggle-btn" class="btn btn-ghost" aria-pressed="false">Show trash</button>
+      </div>
       <ul id="task-list" class="task-list" aria-label="Your tasks"></ul>
+      <div class="load-more-row">
+        <button type="button" id="load-more-btn" class="btn btn-ghost" hidden>Load more</button>
+      </div>
       </div><!-- /.list-column -->
       </div><!-- /.task-grid -->
+
+      <!-- Account section (m8.3 / ADR-010) -->
+      <section id="account-section" class="account-section" aria-labelledby="account-heading">
+        <h2 id="account-heading" tabindex="-1">Account</h2>
+        <form id="change-password-form" novalidate>
+          <h3>Change password</h3>
+          <div class="field">
+            <label for="cp-current">Current password</label>
+            <input id="cp-current" name="currentPassword" type="password" autocomplete="current-password" required />
+          </div>
+          <div class="field">
+            <label for="cp-new">New password</label>
+            <input id="cp-new" name="newPassword" type="password" autocomplete="new-password" required minlength="8" />
+          </div>
+          <div class="field">
+            <label for="cp-confirm">Confirm new password</label>
+            <input id="cp-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" />
+          </div>
+          <p class="form-error" id="change-password-error" role="alert" hidden></p>
+          <p class="form-success" id="change-password-success" role="status" hidden></p>
+          <button type="submit" class="btn btn-primary">Change password</button>
+        </form>
+
+        <div class="danger-zone">
+          <h3>Delete account</h3>
+          <p class="danger-note">Permanently deletes your account, tasks, and sessions. This cannot be undone.</p>
+          <button type="button" id="delete-account-btn" class="btn btn-danger">Delete account…</button>
+        </div>
+      </section>
     </section>
   </main>
 
@@ -149,6 +225,15 @@
         <label for="edit-due">Due date</label>
         <input id="edit-due" name="due_at" type="datetime-local" />
       </div>
+      <div class="field">
+        <label for="edit-tags-input">Tags</label>
+        <div class="chip-input" id="edit-tags-chips">
+          <input id="edit-tags-input" type="text" maxlength="50" autocomplete="off"
+                 placeholder="Add tag, press Enter" list="tag-suggestions"
+                 aria-describedby="edit-tags-hint" />
+        </div>
+        <span id="edit-tags-hint" class="visually-hidden">Press Enter or comma to add a tag, Backspace to remove the last one</span>
+      </div>
       <p class="form-error" id="edit-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" id="edit-cancel" class="btn btn-ghost">Cancel</button>
@@ -157,8 +242,35 @@
     </form>
   </dialog>
 
+  <!-- Delete-account confirmation (m8.3 / ADR-010): password-confirmed. -->
+  <dialog id="delete-account-dialog" aria-labelledby="delete-account-heading">
+    <form id="delete-account-form" novalidate>
+      <h2 id="delete-account-heading">Delete account</h2>
+      <p>This permanently deletes your account and all your tasks. This cannot be undone.</p>
+      <div class="field">
+        <label for="delete-account-password">Password</label>
+        <input id="delete-account-password" name="password" type="password" autocomplete="current-password" required />
+      </div>
+      <p class="form-error" id="delete-account-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="delete-account-cancel" class="btn btn-ghost">Cancel</button>
+        <button type="submit" id="delete-account-confirm" class="btn btn-danger">Delete forever</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Undo toast after delete (m8.2 / ADR-009): hidden div toggled with
+       the hidden attribute; textContent only, CSP-clean. -->
+  <div id="undo-toast" class="undo-toast" hidden>
+    <span id="undo-toast-text"></span>
+    <button type="button" id="undo-btn" class="btn btn-ghost">Undo</button>
+  </div>
+
   <!-- Announcements for screen readers -->
   <div id="live-region" class="visually-hidden" aria-live="polite"></div>
+
+  <!-- Autocomplete source for tag chip inputs; populated from GET /api/tags. -->
+  <datalist id="tag-suggestions"></datalist>
 
   <script type="module" src="/app.js"></script>
 </body>
