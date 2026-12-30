@@ -28,7 +28,6 @@ Planning and coordination:
 - Continue through implementation and verification rather than stopping after planning. Keep the persisted plan accurate when scope or sequencing changes.
 
 Version control:
-- Use Git locally only. Do not create or use a remote repository, push, or perform remote Git operations.
 - Initialize a local repository if needed.
 - Create clear, focused commits at useful review points, such as completed milestones.
 - Commit only changes related to this work; preserve unrelated existing changes and never commit secrets.
