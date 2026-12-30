@@ -524,3 +524,81 @@ Users need to export their tasks. The app is single-process SQLite with synchron
 
 ---
 
+## ADR-013 — Consolidate account controls behind a header "Account" dialog
+
+**Status:** accepted
+**Date:** 2026-12-30
+
+**Context**
+Account controls were split across two locations with no labelled account
+surface: Export CSV/JSON and Log out sat in the sticky header user bar
+(`public/index.html:16-23`), while the always-expanded change-password form
+and the delete-account danger zone were at the bottom of the task view
+(`public/index.html:163-190`). The reveal hierarchy was inverted — the
+low-frequency sensitive password form was permanently visible while the
+destructive action was hidden behind a dialog — and on mobile the password
+form was the last element of the longest scroll, so it was effectively
+undiscoverable. Established patterns (GitHub Settings + Danger Zone, Google
+Account sections, Stripe dashboard) converge account actions into one grouped
+settings surface. Follows from the UX placement review
+(`.ai/reviews/2026-12-30-ux-review.md`) and the placement design research of
+2026-12-30.
+
+**Decision**
+Frontend-only change (`public/`); no backend, route, or API changes.
+
+1. **Header entry point:** add a single "Account" button to the sticky header
+   user bar (final header: name · Account · Log out). Move the two export
+   anchors out of the header into the dialog; element ids are unchanged, so
+   the `syncExportLinks` logic is untouched.
+2. **Grouped dialog:** a new native `<dialog>` `#account-dialog` groups
+   account actions in frequency/risk order: **Security** (the
+   change-password form, collapsed by default behind a disclosure button
+   using `hidden` + `aria-expanded`), **Data** (Export CSV/JSON), and a
+   **Danger zone** (delete account, reusing the existing `.danger-zone`
+   styling, which opens the existing `#delete-account-dialog`).
+3. **In-place replacement:** the inline change-password form at the bottom of
+   the task view is replaced by a compact "Account" entry card (heading + two
+   buttons opening the same dialogs), preserving the AT landmark and
+   scroll-based discoverability.
+4. **Prerequisite fix landed with it:** `.user-bar[hidden] { display: none; }`
+   — UX review finding 1: the author's `display: flex` on `.user-bar`
+   overrode the `hidden` attribute, leaking header controls onto the auth
+   screen.
+
+**Rationale**
+- Fixes discoverability, grouping, and mobile placement in one change.
+- Reuses existing patterns: native `<dialog>`, `hidden` toggling with
+  `aria-expanded`, `.form-error`/`.form-success`, `.danger-zone`, and the
+  ≤600px bottom-sheet styling.
+- Collapsed-by-default matches the app's convention of hiding rare actions
+  behind an affordance; danger-zone-last ordering matches established
+  convention.
+
+**Alternatives considered**
+
+- *Collapse the password form in place with `<details>`:* rejected — keeps
+  controls split across two locations and still buried at the end of the
+  mobile scroll.
+- *Dedicated third Account/Settings view:* rejected — overkill for three
+  actions; noted as the escalation path if settings grow (sessions, profile,
+  notifications).
+- *Per-action header buttons:* rejected — more header clutter, and grouping
+  is still absent.
+
+**Consequences**
+- Header decluttered to name · Account · Log out; password fields are no
+  longer permanent page noise.
+- Export anchors move in the DOM but keep their ids, so href syncing
+  (`syncExportLinks`) is unaffected.
+- Stacked-dialog focus return (account dialog → delete-account dialog) and
+  mobile bottom-sheet behavior need browser verification.
+- ADR-010's frontend description (inline settings section) is superseded by
+  this placement; the endpoints and session/deletion semantics are unchanged.
+
+**Amendment (2026-12-31):** The compact bottom "Account" entry card from
+decision point 3 was removed as leftover; the header "Account" button is the
+sole entry point to `#account-dialog`, which now holds all account controls.
+
+---
+
