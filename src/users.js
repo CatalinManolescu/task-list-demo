@@ -43,6 +43,46 @@ export function createUserRepo(db) {
       return db
         .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ?`)
         .get(id);
+    },
+
+    /**
+     * Like findByEmail, fetch by id **including** the password hash. Only
+     * for credential-verification paths (change password, account
+     * deletion); never select this in a response — use toPublicUser().
+     *
+     * @param {number|string} id
+     * @returns {{ id: number, email: string, name: string, created_at: string, password_hash: string } | undefined}
+     */
+    findWithHashById(id) {
+      return db
+        .prepare(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE id = ?`)
+        .get(id);
+    },
+
+    /**
+     * Replace the stored password hash (ADR-010, change password).
+     *
+     * @param {number|string} id
+     * @param {string} passwordHash
+     * @returns {boolean} whether a row was updated
+     */
+    updatePasswordHash(id, passwordHash) {
+      const info = db
+        .prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+        .run(passwordHash, id);
+      return info.changes > 0;
+    },
+
+    /**
+     * Hard-delete the user row; ON DELETE CASCADE removes their tasks
+     * (and, per ADR-011, tags/task_tags) in one FK cascade (ADR-010).
+     *
+     * @param {number|string} id
+     * @returns {boolean} whether a row was deleted
+     */
+    delete(id) {
+      const info = db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      return info.changes > 0;
     }
   };
 }

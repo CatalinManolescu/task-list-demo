@@ -9,6 +9,9 @@
 const TASK_COLUMNS =
   'id, user_id, title, description, status, priority, due_at, created_at, updated_at';
 
+// Columns visible to trash operations (adds the soft-delete marker).
+const TRASH_COLUMNS = `${TASK_COLUMNS}, deleted_at`;
+
 const SORT_COLUMNS = Object.freeze({
   created_at: 'created_at',
   due_at: 'due_at',
@@ -54,7 +57,9 @@ export function createTaskRepo(db) {
      * @param {object} filters
      */
     _whereClause(userId, filters) {
-      const where = ['user_id = ?'];
+      // Base condition excludes soft-deleted rows (ADR-009): every list/
+      // count read sees active tasks only.
+      const where = ['user_id = ?', 'deleted_at IS NULL'];
       const params = [userId];
 
       if (filters.status) {
@@ -75,8 +80,45 @@ export function createTaskRepo(db) {
         const like = `%${escapeLike(filters.search)}%`;
         params.push(like, like);
       }
+      // Tag filter (ADR-011): AND semantics — one parameterized EXISTS per
+      // name (never interpolated). Matching is case-insensitive to line up
+      // with the tags table's COLLATE NOCASE dedupe. The t.user_id predicate
+      // makes a foreign name collision impossible. count() shares this
+      // clause, so `total` stays consistent.
+      if (Array.isArray(filters.tags)) {
+        for (const name of filters.tags) {
+          where.push(
+            `EXISTS (SELECT 1 FROM task_tags tt JOIN tags t ON t.id = tt.tag_id
+                      WHERE tt.task_id = tasks.id AND t.user_id = ?
+                        AND t.name = ? COLLATE NOCASE)`
+          );
+          params.push(userId, name);
+        }
+      }
 
       return { where, params };
+    },
+
+    /**
+     * Merge a `tags: [{id, name}]` array onto task rows via one batched
+     * query (ADR-011; no N+1, no join-driven row duplication). `tagsFor`
+     * is injected (the tags repo) to keep repos decoupled; server.js wires
+     * both against the same db.
+     *
+     * @param {number} userId
+     * @param {Array<object>} taskRows mutable page of task rows
+     * @param {Function} tagsFor (userId, taskIds) => Map<taskId, tags[]>
+     * @returns {Array<object>} the same rows with tags merged
+     */
+    withTags(userId, taskRows, tagsFor) {
+      const byTask = tagsFor(
+        userId,
+        taskRows.map((task) => task.id)
+      );
+      for (const task of taskRows) {
+        task.tags = byTask.get(task.id) ?? [];
+      }
+      return taskRows;
     },
 
     /**
@@ -98,8 +140,32 @@ export function createTaskRepo(db) {
     list(userId, filters = {}) {
       const { where, params } = this._whereClause(userId, filters);
 
-      // Whitelisted sort: unknown values fall back to created_at desc.
-      const sortColumn = SORT_COLUMNS[filters.sort] ?? SORT_COLUMNS.created_at;
+      // LIMIT/OFFSET are bound parameters (not interpolated SQL); the route
+      // layer clamps them, the repo only guards against negatives.
+      const limit = Math.max(0, Math.trunc(filters.limit ?? 100));
+      const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+
+      return db
+        .prepare(
+          `SELECT ${TASK_COLUMNS} FROM tasks
+           WHERE ${where.join(' AND ')}
+           ORDER BY ${this._orderClause(filters)}
+           LIMIT ? OFFSET ?`
+        )
+        .all(...params, limit, offset);
+    },
+
+    /**
+     * Build the ORDER BY expression from a whitelisted sort field and
+     * direction. Unknown values fall back to created_at desc. Shared by
+     * list() and exportList() so both order identically.
+     *
+     * @private
+     * @param {object} filters
+     */
+    _orderClause(filters) {
+      const sortColumn =
+        SORT_COLUMNS[filters.sort] ?? SORT_COLUMNS.created_at;
       const order = filters.order === 'asc' ? 'ASC' : 'DESC';
 
       const sortExpr = (() => {
@@ -119,21 +185,27 @@ export function createTaskRepo(db) {
         return `${sortColumn} ${order}`;
       })();
 
-      const orderBy = `${sortExpr}, id ${order}`;
+      return `${sortExpr}, id ${order}`;
+    },
 
-      // LIMIT/OFFSET are bound parameters (not interpolated SQL); the route
-      // layer clamps them, the repo only guards against negatives.
-      const limit = Math.max(0, Math.trunc(filters.limit ?? 100));
-      const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
-
+    /**
+     * Export variant of list() (ADR-012): same filters and sort, but no
+     * pagination — "everything matching". Soft-deleted rows are excluded
+     * automatically (export is active tasks only).
+     *
+     * @param {number} userId
+     * @param {object} [filters] same as list() minus limit/offset
+     * @returns {Array<object>}
+     */
+    exportList(userId, filters = {}) {
+      const { where, params } = this._whereClause(userId, filters);
       return db
         .prepare(
           `SELECT ${TASK_COLUMNS} FROM tasks
            WHERE ${where.join(' AND ')}
-           ORDER BY ${orderBy}
-           LIMIT ? OFFSET ?`
+           ORDER BY ${this._orderClause(filters)}`
         )
-        .all(...params, limit, offset);
+        .all(...params);
     },
 
     /**
@@ -169,9 +241,12 @@ export function createTaskRepo(db) {
      * @returns {object | undefined}
      */
     getById(userId, id) {
+      // Trashed tasks are invisible to the normal API (404), preserving the
+      // no-existence-leak semantics for GET/PATCH (ADR-009).
       return db
         .prepare(
-          `SELECT ${TASK_COLUMNS} FROM tasks WHERE id = ? AND user_id = ?`
+          `SELECT ${TASK_COLUMNS} FROM tasks
+           WHERE id = ? AND user_id = ? AND deleted_at IS NULL`
         )
         .get(id, userId);
     },
@@ -213,15 +288,124 @@ export function createTaskRepo(db) {
     },
 
     /**
+     * Soft delete (ADR-009): stamps `deleted_at`. Deleting an already
+     * trashed (or foreign/missing) task reports false, so the route answers
+     * 404 — same as every non-visible id.
+     *
      * @param {number} userId
      * @param {number} id
-     * @returns {boolean} whether a row was deleted
+     * @returns {boolean} whether a row was trashed
      */
     delete(userId, id) {
       const info = db
-        .prepare('DELETE FROM tasks WHERE id = ? AND user_id = ?')
+        .prepare(
+          `UPDATE tasks SET deleted_at = ?
+           WHERE id = ? AND user_id = ? AND deleted_at IS NULL`
+        )
+        .run(nowIso(), id, userId);
+      return info.changes > 0;
+    },
+
+    /**
+     * List the caller's trashed tasks, newest-deleted first.
+     *
+     * @param {number} userId
+     * @param {object} [filters]
+     * @param {number} [filters.limit] Page size.
+     * @param {number} [filters.offset] Rows to skip.
+     * @returns {Array<object>}
+     */
+    listTrash(userId, filters = {}) {
+      const limit = Math.max(0, Math.trunc(filters.limit ?? 100));
+      const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+      return db
+        .prepare(
+          `SELECT ${TRASH_COLUMNS} FROM tasks
+           WHERE user_id = ? AND deleted_at IS NOT NULL
+           ORDER BY deleted_at DESC, id DESC
+           LIMIT ? OFFSET ?`
+        )
+        .all(userId, limit, offset);
+    },
+
+    /**
+     * Count the caller's trashed tasks (pairs with listTrash).
+     *
+     * @param {number} userId
+     * @returns {number}
+     */
+    countTrash(userId) {
+      const row = db
+        .prepare(
+          'SELECT COUNT(*) AS n FROM tasks WHERE user_id = ? AND deleted_at IS NOT NULL'
+        )
+        .get(userId);
+      return row.n;
+    },
+
+    /**
+     * Fetch a trashed task (trash-view visibility only).
+     *
+     * @param {number} userId
+     * @param {number} id
+     * @returns {object | undefined}
+     */
+    getTrashed(userId, id) {
+      return db
+        .prepare(
+          `SELECT ${TRASH_COLUMNS} FROM tasks
+           WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`
+        )
+        .get(id, userId);
+    },
+
+    /**
+     * Restore a trashed task (ADR-009).
+     *
+     * @param {number} userId
+     * @param {number} id
+     * @returns {boolean} whether a row was restored
+     */
+    restore(userId, id) {
+      const info = db
+        .prepare(
+          `UPDATE tasks SET deleted_at = NULL
+           WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL`
+        )
         .run(id, userId);
       return info.changes > 0;
+    },
+
+    /**
+     * Permanently delete a trashed task; tag links cascade (ADR-011).
+     *
+     * @param {number} userId
+     * @param {number} id
+     * @returns {boolean} whether a row was purged
+     */
+    purge(userId, id) {
+      const info = db
+        .prepare(
+          'DELETE FROM tasks WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL'
+        )
+        .run(id, userId);
+      return info.changes > 0;
+    },
+
+    /**
+     * Lazy TTL sweep (ADR-009): hard-delete everything trashed before
+     * `beforeIso`. Called by the trash endpoint before serving it.
+     *
+     * @param {string} beforeIso ISO cutoff timestamp.
+     * @returns {number} rows removed.
+     */
+    purgeExpired(beforeIso) {
+      const info = db
+        .prepare(
+          'DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?'
+        )
+        .run(beforeIso);
+      return info.changes;
     }
   };
 }

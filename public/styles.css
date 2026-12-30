@@ -487,6 +487,22 @@ textarea {
   gap: var(--space-3);
 }
 
+/* Sort/priority controls (m8.1): compact row beside search. */
+.view-field {
+  margin-bottom: 0;
+}
+
+.list-controls .view-field select {
+  width: 100%;
+}
+
+@media (min-width: 640px) {
+  .list-controls {
+    grid-template-columns: 1fr auto auto auto;
+    align-items: end;
+  }
+}
+
 .filter-buttons {
   list-style: none;
   margin: 0;
@@ -541,6 +557,53 @@ textarea {
   color: var(--muted);
   font-size: 0.875rem;
   margin: 0;
+}
+
+/* Load-more row (m8.1): centered button under the list. */
+.load-more-row {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+/* Trash toggle (m8.2). */
+.list-view-switch {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Trashed task rows (m8.2). */
+.task-item-trashed .task-title {
+  color: var(--muted);
+}
+
+/* Undo toast (m8.2): fixed bottom bar, hidden attribute toggles it. */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: min(92vw, 32rem);
+  padding: 0.6rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-sm);
+  z-index: 20;
+}
+
+.undo-toast[hidden] {
+  display: none;
+}
+
+.undo-toast span {
+  font-size: 0.875rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------------------
@@ -772,4 +835,143 @@ dialog::backdrop {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Tags (m8.4 / ADR-011): chip input, read-only chips, toggle filter chips
+--------------------------------------------------------------------------- */
+
+.chip-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.chip-input input {
+  flex: 1;
+  min-width: 8rem;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  padding: 0.15rem 0;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.tag-chip-removable {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+button.tag-chip {
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+button.tag-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+button.tag-chip[aria-pressed="true"] {
+  background: var(--gradient);
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
+
+.tag-chip-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.tag-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.25rem 0;
+}
+
+.tag-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: var(--space-3);
+}
+
+.tag-filter-row[hidden] {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Account section (m8.3 / ADR-010)
+--------------------------------------------------------------------------- */
+
+.account-section {
+  margin-top: var(--space-6);
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.account-section h3 {
+  margin: 0 0 var(--space-3);
+  font-size: 1rem;
+}
+
+#change-password-form .btn {
+  margin-top: var(--space-2);
+}
+
+.form-success {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  margin: 0 0 var(--space-3);
+}
+
+.form-success[hidden] {
+  display: none;
+}
+
+.danger-zone {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.danger-note {
+  margin: 0 0 var(--space-3);
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+#delete-account-dialog p {
+  margin: 0 0 var(--space-3);
 }

@@ -164,15 +164,19 @@ mismatch still fails verification cleanly).
 Candid list — these are **not** implemented and should not be assumed:
 
 - **No email verification** — any syntactically valid email can register.
-- **No password reset / change** — a lost password is unrecoverable; there
-  is no admin tooling either.
-- **No account deletion or deactivation endpoint** (the schema has
-  `ON DELETE CASCADE` from users to tasks, but nothing exposes user deletion).
+- **No password reset flow** — a lost password is unrecoverable without
+  access to the account; there is no admin tooling either. (Changing the
+  password from within an authenticated session *is* implemented:
+  `POST /api/auth/change-password`, ADR-010.)
+- **No account deactivation** — full deletion exists
+  (`DELETE /api/account`, ADR-010); soft-disable/suspend does not.
 - **No 2FA / MFA**, no passkeys, no OAuth/SSO.
 - **No audit log** — no record of logins, task changes, or admin actions
   beyond generic request logs.
-- **No "logout everywhere" / session revocation** by id; logout only destroys
-  the caller's own session.
+- **No per-session revocation UI** — sessions are destroyed individually on
+  logout and in bulk on password change (`POST /api/auth/change-password`
+  revokes every session except the caller's) and account deletion; there is
+  no "list my sessions / revoke this one" surface.
 - **Single-node concurrency limits**: embedded SQLite serializes writes per
   process; horizontal scaling would require moving off embedded SQLite
   (ADR-001). Rate-limit and session state are per-process too.

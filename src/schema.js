@@ -55,6 +55,51 @@ export const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_tasks_user_status ON tasks (user_id, status);
       `);
     }
+  },
+  {
+    id: 3,
+    up(db) {
+      // Soft delete (ADR-009): deleted_at holds the ISO timestamp when the
+      // task is trashed, NULL when active. ALTER TABLE ADD COLUMN is not
+      // IF NOT EXISTS-able, so guard on PRAGMA table_info for idempotency.
+      const hasDeletedAt = db
+        .prepare(`PRAGMA table_info(tasks)`)
+        .all()
+        .some((col) => col.name === 'deleted_at');
+      if (!hasDeletedAt) {
+        db.exec('ALTER TABLE tasks ADD COLUMN deleted_at TEXT NULL;');
+      }
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tasks_user_deleted_at ON tasks (user_id, deleted_at);
+      `);
+    }
+  },
+  {
+    id: 4,
+    up(db) {
+      // Tags (ADR-011): user-scoped names dedupe case-insensitively via
+      // COLLATE NOCASE + UNIQUE(user_id, name); task_tags links cascade off
+      // both parents (hard task delete and account delete). Soft delete
+      // (ADR-009) keeps the links so restore brings tags back.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tags (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL COLLATE NOCASE,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          UNIQUE (user_id, name)
+        );
+
+        CREATE TABLE IF NOT EXISTS task_tags (
+          task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          tag_id  INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+          PRIMARY KEY (task_id, tag_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tags_user ON tags (user_id);
+        CREATE INDEX IF NOT EXISTS idx_task_tags_tag ON task_tags (tag_id);
+      `);
+    }
   }
 ];
 
