@@ -64,6 +64,8 @@ Never break these, regardless of scope or milestone pressure:
   useful review points such as completed milestones.
 - Commit only changes related to the current work. Preserve unrelated
   existing changes; never commit secrets (`.env`, database files, keys).
+- Never add `Co-Authored-By` or similar attribution lines to commit
+  messages or pull request descriptions.
 
 ## Development workflow
 
