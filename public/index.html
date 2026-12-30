@@ -15,10 +15,7 @@
       </div>
       <div id="user-bar" class="user-bar" hidden>
         <span id="user-name"></span>
-        <!-- Export anchors (ADR-012): href rebuilt from current view filters
-             before each navigation; plain anchors send the session cookie. -->
-        <a id="export-csv-link" class="btn btn-ghost" href="/api/tasks/export?format=csv" download>Export CSV</a>
-        <a id="export-json-link" class="btn btn-ghost" href="/api/tasks/export?format=json" download>Export JSON</a>
+        <button type="button" id="account-btn" class="btn btn-ghost">Account</button>
         <button type="button" id="logout-btn" class="btn btn-ghost">Log out</button>
       </div>
     </div>
@@ -159,35 +156,6 @@
       </div>
       </div><!-- /.list-column -->
       </div><!-- /.task-grid -->
-
-      <!-- Account section (m8.3 / ADR-010) -->
-      <section id="account-section" class="account-section" aria-labelledby="account-heading">
-        <h2 id="account-heading" tabindex="-1">Account</h2>
-        <form id="change-password-form" novalidate>
-          <h3>Change password</h3>
-          <div class="field">
-            <label for="cp-current">Current password</label>
-            <input id="cp-current" name="currentPassword" type="password" autocomplete="current-password" required />
-          </div>
-          <div class="field">
-            <label for="cp-new">New password</label>
-            <input id="cp-new" name="newPassword" type="password" autocomplete="new-password" required minlength="8" />
-          </div>
-          <div class="field">
-            <label for="cp-confirm">Confirm new password</label>
-            <input id="cp-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" />
-          </div>
-          <p class="form-error" id="change-password-error" role="alert" hidden></p>
-          <p class="form-success" id="change-password-success" role="status" hidden></p>
-          <button type="submit" class="btn btn-primary">Change password</button>
-        </form>
-
-        <div class="danger-zone">
-          <h3>Delete account</h3>
-          <p class="danger-note">Permanently deletes your account, tasks, and sessions. This cannot be undone.</p>
-          <button type="button" id="delete-account-btn" class="btn btn-danger">Delete account…</button>
-        </div>
-      </section>
     </section>
   </main>
 
@@ -240,6 +208,52 @@
         <button type="submit" id="edit-save" class="btn btn-primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Account controls dialog (account-controls redesign): change password
+       (collapsed disclosure), data exports (ADR-012 anchors), and a link to
+       the password-confirmed delete-account dialog. -->
+  <dialog id="account-dialog" aria-labelledby="account-dialog-heading">
+    <h2 id="account-dialog-heading" tabindex="-1">Account</h2>
+
+    <h3 class="account-group-label">Security</h3>
+    <button type="button" id="password-disclosure-btn" class="btn btn-ghost account-disclosure-btn"
+            aria-expanded="false" aria-controls="change-password-form">Change password</button>
+    <form id="change-password-form" novalidate hidden>
+      <div class="field">
+        <label for="cp-current">Current password</label>
+        <input id="cp-current" name="currentPassword" type="password" autocomplete="current-password" required />
+      </div>
+      <div class="field">
+        <label for="cp-new">New password</label>
+        <input id="cp-new" name="newPassword" type="password" autocomplete="new-password" required minlength="8" />
+      </div>
+      <div class="field">
+        <label for="cp-confirm">Confirm new password</label>
+        <input id="cp-confirm" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" />
+      </div>
+      <p class="form-error" id="change-password-error" role="alert" hidden></p>
+      <p class="form-success" id="change-password-success" role="status" hidden></p>
+      <button type="submit" class="btn btn-primary">Change password</button>
+    </form>
+
+    <h3 class="account-group-label">Data</h3>
+    <!-- Export anchors (ADR-012): href rebuilt from current view filters
+         before each navigation; plain anchors send the session cookie. -->
+    <div class="account-export-row">
+      <a id="export-csv-link" class="btn btn-ghost" href="/api/tasks/export?format=csv" download>Export CSV</a>
+      <a id="export-json-link" class="btn btn-ghost" href="/api/tasks/export?format=json" download>Export JSON</a>
+    </div>
+
+    <div class="danger-zone">
+      <h3>Delete account</h3>
+      <p class="danger-note">Permanently deletes your account, tasks, and sessions. This cannot be undone.</p>
+      <button type="button" id="account-dialog-delete-btn" class="btn btn-danger">Delete account…</button>
+    </div>
+
+    <div class="dialog-actions">
+      <button type="button" id="account-dialog-close" class="btn btn-ghost">Close</button>
+    </div>
   </dialog>
 
   <!-- Delete-account confirmation (m8.3 / ADR-010): password-confirmed. -->

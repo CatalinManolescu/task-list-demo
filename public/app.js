@@ -443,6 +443,19 @@ function openDeleteAccountDialog() {
   $('delete-account-password').focus();
 }
 
+// Account controls dialog (account-controls redesign): opened from the
+// header "Account" button — the sole entry point. The password form is a
+// collapsed disclosure; aria-expanded tracks it for assistive tech.
+function openAccountDialog() {
+  $('account-dialog').showModal();
+  $('account-dialog-heading').focus();
+}
+
+function setPasswordDisclosure(open) {
+  $('password-disclosure-btn').setAttribute('aria-expanded', String(open));
+  $('change-password-form').hidden = !open;
+}
+
 async function handleDeleteAccount(event) {
   event.preventDefault();
   const errorEl = $('delete-account-error');
@@ -1080,9 +1093,24 @@ $('tab-login').addEventListener('click', () => setAuthTab('login'));
 $('tab-register').addEventListener('click', () => setAuthTab('register'));
 $('logout-btn').addEventListener('click', logout);
 
-// Account section (m8.3 / ADR-010).
+// Account controls dialog (account-controls redesign) + password-confirmed
+// delete dialog (m8.3 / ADR-010).
 $('change-password-form').addEventListener('submit', handleChangePassword);
-$('delete-account-btn').addEventListener('click', openDeleteAccountDialog);
+$('account-btn').addEventListener('click', openAccountDialog);
+$('account-dialog-close').addEventListener('click', () =>
+  $('account-dialog').close()
+);
+$('password-disclosure-btn').addEventListener('click', () => {
+  const expanded =
+    $('password-disclosure-btn').getAttribute('aria-expanded') === 'true';
+  setPasswordDisclosure(!expanded);
+});
+// Danger zone in the account dialog: close it, then stack the existing
+// password-confirmed delete dialog on top.
+$('account-dialog-delete-btn').addEventListener('click', () => {
+  $('account-dialog').close();
+  openDeleteAccountDialog();
+});
 $('delete-account-cancel').addEventListener('click', () =>
   $('delete-account-dialog').close()
 );
