@@ -10,7 +10,7 @@ in-process session GC/rate-limit state are built for one process.
 ## Production checklist
 
 - Node.js >= 22 installed on the host.
-- `npm ci --omit=dev` (devDependencies include only vitest/supertest).
+- `npm ci --omit=dev` (devDependencies include only vitest).
 - `.env` (or service-manager environment) with at minimum:
 
   ```ini
