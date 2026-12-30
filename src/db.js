@@ -20,6 +20,9 @@ export function createDb(dbPath = ':memory:') {
   const db = new Database(target);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  // Wait (instead of failing with SQLITE_BUSY) on locked DBs, e.g. brief
+  // overlap with backup/ops tooling.
+  db.pragma('busy_timeout = 5000');
   return db;
 }
 

@@ -42,7 +42,7 @@ export function createSessionStore(db, opts = {}) {
   const updateStmt = db.prepare(
     'UPDATE sessions SET data = ?, expires = ? WHERE sid = ?'
   );
-  const selectStmt = db.prepare('SELECT data FROM sessions WHERE sid = ?');
+  const selectStmt = db.prepare('SELECT data, expires FROM sessions WHERE sid = ?');
   const deleteStmt = db.prepare('DELETE FROM sessions WHERE sid = ?');
   const deleteExpiredStmt = db.prepare(
     'DELETE FROM sessions WHERE expires <= ?'
@@ -103,6 +103,14 @@ export function createSessionStore(db, opts = {}) {
           callback(null, undefined);
           return;
         }
+        // Expired rows are treated as missing immediately (without waiting
+        // for the periodic sweep; the rolling TTL only re-stamps on save)
+        // and deleted on sight.
+        if (row.expires <= Date.now()) {
+          deleteStmt.run(sessionStoreId);
+          callback(null, undefined);
+          return;
+        }
         callback(null, JSON.parse(row.data));
       } catch (err) {
         callback(err);
@@ -114,6 +122,10 @@ export function createSessionStore(db, opts = {}) {
         db.transaction(() => {
           const row = selectStmt.get(sessionStoreId);
           if (!row) {
+            throw notFound();
+          }
+          // Treat expired rows as missing here too, consistent with get().
+          if (row.expires <= Date.now()) {
             throw notFound();
           }
           const current = JSON.parse(row.data);

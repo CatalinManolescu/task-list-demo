@@ -75,7 +75,12 @@ export default async function authRoutes(app, opts) {
       try {
         user = users.create({ email, passwordHash, name });
       } catch (err) {
-        if (String(err.message).includes('UNIQUE')) {
+        // Prefer the structured SQLite error code; fall back to message
+        // sniffing only when a driver build does not expose `code`.
+        const isUnique =
+          err.code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+          (!err.code && String(err.message).includes('UNIQUE'));
+        if (isUnique) {
           return reply.code(409).send({ error: 'email already registered' });
         }
         throw err;

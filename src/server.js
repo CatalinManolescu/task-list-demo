@@ -10,7 +10,7 @@ import { loadConfig, validateSessionSecret } from './config.js';
 import { createDb } from './db.js';
 import { runMigrations } from './schema.js';
 import { createSessionStore } from './sessionStore.js';
-import { createUserRepo, toPublicUser } from './users.js';
+import { createUserRepo } from './users.js';
 import { createTaskRepo } from './tasks/repo.js';
 import { registerSecurity } from './security.js';
 import authRoutes from './routes/auth.js';
@@ -36,6 +36,21 @@ export function buildServer(opts = {}) {
   const config = opts.config ?? loadConfig();
   validateSessionSecret(config.nodeEnv, config.sessionSecret);
 
+  // Created up front so close() can be wired into the app lifecycle (the
+  // store owns a GC interval that must stop before any db.close()).
+  const db = opts.db ?? createDb(':memory:');
+  runMigrations(db);
+
+  // Tolerate injected test configs that omit the newer fields.
+  const sessionTtlDays = config.sessionTtlDays ?? 7;
+  const rateLimitMax = config.rateLimitMax ?? 300;
+  const rateLimitTimeWindowMs = config.rateLimitTimeWindowMs ?? 60_000;
+  const sessionTtlMs = sessionTtlDays * 24 * 60 * 60 * 1000;
+  const sessionStore = createSessionStore(db, {
+    ttlMs: sessionTtlMs,
+    gcIntervalMs: config.sessionGcIntervalMs
+  });
+
   const isTest = process.env.NODE_ENV === 'test';
   const logger =
     opts.disableLogger || isTest
@@ -47,11 +62,15 @@ export function buildServer(opts = {}) {
         };
 
   // Fastify's default genReqId is enabled (crypto.randomUUID); request ids
-  // are included in error logs below.
-  const app = Fastify({ logger });
+  // are included in error logs below. Explicit 64 KiB body limit: generous
+  // for the largest payload (5000-char description + JSON envelope), well
+  // under the 1 MiB default, so oversized bodies are rejected before heavy
+  // buffering/parsing (413 FST_ERR_CTP_BODY_TOO_LARGE).
+  const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
-  const db = opts.db ?? createDb(':memory:');
-  runMigrations(db);
+  // Stop the session-store GC timer during app.close(), before a caller-closed
+  // db would break the sweep (timer is unref'd; closing twice is a no-op).
+  app.addHook('onClose', () => sessionStore.close());
 
   // Expose the db handle for tests/introspection (documented by the m5
   // suites); lifecycle remains owned by the caller of buildServer.
@@ -59,17 +78,9 @@ export function buildServer(opts = {}) {
 
   app.register(cookie);
 
-  // Tolerate injected test configs that omit the newer fields.
-  const sessionTtlDays = config.sessionTtlDays ?? 7;
-  const rateLimitMax = config.rateLimitMax ?? 300;
-  const rateLimitTimeWindowMs = config.rateLimitTimeWindowMs ?? 60_000;
-  const sessionTtlMs = sessionTtlDays * 24 * 60 * 60 * 1000;
   app.register(session, {
     secret: config.sessionSecret,
-    store: createSessionStore(db, {
-      ttlMs: sessionTtlMs,
-      gcIntervalMs: config.sessionGcIntervalMs
-    }),
+    store: sessionStore,
     cookie: {
       path: '/',
       httpOnly: true,
@@ -94,16 +105,19 @@ export function buildServer(opts = {}) {
   });
   // global:false leaves every route unmetered unless it opts in, so stamp
   // the global default onto routes that carry no rateLimit config of their
-  // own — except /health, which stays exempt. Routes with an explicit
-  // config.rateLimit (auth) keep their stricter limits.
+  // own — except /health and static assets, which stay exempt. Routes with
+  // an explicit config.rateLimit (auth) keep their stricter limits.
   app.addHook('onRoute', (routeOptions) => {
     if (routeOptions.config?.rateLimit !== undefined) {
       return;
     }
+    // Static assets are served on the catch-all '/*' route registered by
+    // @fastify/static; keep it unmetered like /health.
+    const isStatic = routeOptions.url === '/*';
     routeOptions.config = {
       ...routeOptions.config,
       rateLimit:
-        routeOptions.url === '/health'
+        routeOptions.url === '/health' || isStatic
           ? false
           : { max: rateLimitMax, timeWindow: rateLimitTimeWindowMs }
     };
@@ -124,8 +138,6 @@ export function buildServer(opts = {}) {
     }
     request.user = user;
   });
-
-  app.decorate('toPublicUser', toPublicUser);
 
   // Static frontend (public/), served last so API and auth routes win.
   app.register(staticFiles, {

@@ -12,6 +12,9 @@ let currentUser = null;
 let activeStatus = ''; // '' = all
 let searchTimer = null;
 let editingTaskId = null;
+// Monotonic counter so only the newest loadTasks() response renders when
+// overlapping requests resolve out of order (see review finding C1).
+let loadGeneration = 0;
 
 // ---------------------------------------------------------------------------
 // API helpers
@@ -143,8 +146,15 @@ function localInputValue(iso) {
 }
 
 async function loadTasks() {
+  const generation = ++loadGeneration;
   const params = new URLSearchParams();
-  if (activeStatus) params.set('status', activeStatus);
+  if (activeStatus) {
+    params.set('status', activeStatus);
+  } else {
+    // 'All' filter: intentionally no includeDone param, so the server
+    // default (includeDone=true) applies and the list shows done tasks too.
+    params.set('includeDone', 'true');
+  }
   const q = $('search-input').value.trim();
   if (q) params.set('search', q);
   params.set('sort', 'created_at');
@@ -154,6 +164,9 @@ async function loadTasks() {
 
   const statusEl = $('list-status');
   const { ok, status, data } = await api(`/api/tasks?${params}`);
+  if (generation !== loadGeneration) {
+    return; // a newer loadTasks() is in flight; drop this stale response
+  }
   if (!ok) {
     if (status === 401) {
       await dropToAuthView();

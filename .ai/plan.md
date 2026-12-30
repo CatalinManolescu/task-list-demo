@@ -144,11 +144,137 @@ better-sqlite3 storage, static vanilla HTML/CSS/JS frontend served by the backen
   `mkdir -p docs && mv docs-setup.md docs-configuration.md docs-operations.md docs-deployment.md docs-backup-recovery.md docs-security.md docs-testing.md docs/`
   (then delete the per-file "LOCATION NOTE" comment at the top of each).
 
+### m7-review-fixes — ✅ done
+
+Remediation of the 2026-12-30 security + code review
+(`.ai/reviews/2026-12-30-security-code-review.md`; findings S1–S6, C1–C6).
+No critical/high findings; tasks below are dependency-ordered per the
+review's suggested fix order.
+
+#### m7.1 — ✅ done — Session store expiry + shutdown wiring (S1, C3)
+
+**Scope**
+- `src/sessionStore.js`: treat `expires <= Date.now()` as missing in `get()`.
+- `src/server.js` / `src/index.js`: keep the store reference and wire
+  `store.close()` into app shutdown via `app.addHook('onClose', ...)`.
+- Tests: expired-session rejection; app close clears the session-store timer.
+
+**Dependencies:** none.
+
+**Acceptance criteria**
+- Expired sessions are never returned by `get()`; valid sessions unaffected.
+- `app.close()` stops the GC interval; no timer fires after `db.close()`.
+
+**Verification**
+- `npm test`; targeted check that no interval remains after server close.
+
+#### m7.2 — ✅ done — Config hardening (S2, C6a)
+
+**Scope**
+- `src/config.js`: denylist known placeholder secrets (including the
+  `.env.example` value) in production; enforce min length 32 on
+  `SESSION_SECRET`; parse `PORT` with the existing `positiveInt` helper.
+- Tests: placeholder-secret rejection in production; malformed `PORT` fails
+  fast instead of `NaN`.
+
+**Dependencies:** none.
+
+**Acceptance criteria**
+- Production boot refuses the `.env.example` placeholder and any secret
+  shorter than 32 chars; `PORT=abc` errors at startup.
+
+**Verification**
+- `npm test` with the new config tests.
+
+#### m7.3 — ✅ done — Frontend request sequencing (C1)
+
+**Scope**
+- `public/app.js`: generation counter or `AbortController` in `loadTasks` so
+  only the latest response renders; decide and document `includeDone`
+  semantics for the 'All' filter (align with server default or send it
+  explicitly).
+
+**Dependencies:** none.
+
+**Acceptance criteria**
+- Out-of-order responses can no longer render a stale page; 'All' filter
+  semantics are explicit and commented.
+
+**Verification**
+- `npm test` (regression); manual browser walkthrough of search + status
+  changes.
+
+#### m7.4 — ✅ done — Server hardening: body limit + static rate-limit behavior (S5, C4)
+
+**Scope**
+- `src/server.js`: set an explicit `bodyLimit` (e.g. 64 KiB), optionally
+  stricter on `/api/auth/*`; exclude static routes from the rate-limit hook or
+  correct the comment to match actual behavior.
+- Tests: oversized body rejected; static-route rate-limit behavior asserted
+  (not just `/health` exemption).
+
+**Dependencies:** none.
+
+**Acceptance criteria**
+- Bodies above the limit are rejected; the static-route quota behavior matches
+  its comment and is covered by a test.
+
+**Verification**
+- `npm test` with the new hardening tests.
+
+#### m7.5 — ✅ done — Cleanup pass (C2, C5, C6b–C6d)
+
+**Scope**
+- `src/users.js`: explicit projection `{id, email, name, created_at}` in
+  `toPublicUser`; remove the dead `app.toPublicUser` decorator in
+  `src/server.js`.
+- `src/routes/tasks.js`: 400 on empty PATCH body (or amend the comment).
+- `src/routes/auth.js`: `err.code === 'SQLITE_CONSTRAINT_UNIQUE'` instead of
+  message sniffing.
+- `src/db.js`: `db.pragma('busy_timeout = 5000')`.
+- `package.json`: remove the unused `supertest` devDependency.
+- Tests: empty PATCH → 400; duplicate-registration path still returns 409 via
+  the code check.
+
+**Dependencies:** m7.1–m7.4 (single cleanup pass, kept last per review order).
+
+**Acceptance criteria**
+- No rest-spread user projection; no unused dependencies; error paths keyed on
+  `err.code`; `updated_at`/status contract for empty PATCH is intentional and
+  tested.
+
+**Verification**
+- `npm test` from a clean install (`npm ci`) after removing `supertest`.
+
+#### m7.6 — ✅ done — Policy/documentation decisions (S3, S4, S6)
+
+**Scope**
+- Document the CSRF trust assumptions (Host/X-Forwarded-Proto handling under
+  proxy/DNS-rebinding; whether to adopt an allowlist or `trustProxy`).
+- Document the registration email-enumeration trade-off (accept vs. generic
+  response).
+- Document the secure-cookie vs `0.0.0.0` bind policy (optionally refuse
+  non-loopback bind with `secure:false` without opt-in).
+- Capture outcomes as ADR entries in `.ai/decisions.md` and/or expand the
+  known-limitations section of `docs/security.md`. No code required.
+
+**Dependencies:** none (documentation-only; may run in parallel with
+m7.1–m7.5).
+
+**Acceptance criteria**
+- Each of S3, S4, S6 has a recorded decision (accept-and-document or a
+  follow-up code task) in `.ai/decisions.md` or `docs/security.md`.
+
+**Verification**
+- Docs review pass against `src/security.js`, `src/config.js`, and
+  `src/routes/auth.js`.
+
 ## Final state
 
-All six milestones complete. Test suite: **105 tests** across 8 vitest
-suites in `tests/` (smoke 2, auth 16, tasks 34, isolation 13, persistence 4,
-workflows 10, failure 7, hardening 19 — counts from the `it()` cases in the
-suite files; run `npm test` to confirm green). The app is feature-complete
+All seven milestones complete, including m7-review-fixes (2026-12-30 review
+remediation of the findings in `.ai/reviews/2026-12-30-security-code-review.md`).
+Test suite: **114 tests** across 8 vitest suites in `tests/` (9 added in m7:
+session expiry/GC-timer, secret/PORT validation, body limit, static-route
+rate-limit exemption, empty PATCH; run `npm test` to confirm green). The app is feature-complete
 (auth, task CRUD with isolation, hardening, docs) and deployable as a single
 process per ADR-001.

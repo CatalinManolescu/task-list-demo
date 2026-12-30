@@ -28,7 +28,8 @@ references) and, just as importantly, what it does **not** implement.
   and verifies the password against a dummy argon2 hash when the email is
   unknown so timing does not reveal account existence. Registration does
   reveal duplicates (409 `email already registered`) — a deliberate
-  trade-off for usability; email case is normalized by `COLLATE NOCASE`.
+  trade-off for usability, bounded by rate limiting (ADR-006); email case is
+  normalized by `COLLATE NOCASE`.
 
 ## Ownership / isolation model
 
@@ -62,6 +63,16 @@ Two layers (ADR-004):
    consulted (see [deployment.md](deployment.md)).
 
 There are no CSRF tokens; the frontend is same-origin, so none are needed.
+
+**Trust assumptions** (ADR-005, review finding S3): the check assumes direct
+exposure or a properly configured deployment. Behind a reverse proxy, the
+proxy **must overwrite** the `Host` and `X-Forwarded-Proto` headers (or
+Fastify `trustProxy` must be configured to match the deployment) — otherwise
+a rebinding/misconfigured-proxy attacker can make `Origin` and `Host` match,
+degenerating the check to a self-comparison. **DNS rebinding is out of scope**
+for this token-less design; `SameSite=Lax` remains the primary defense. If
+stronger guarantees are ever needed, the escalation path is a per-session
+CSRF token or a fixed Origin allowlist (not implemented).
 
 ## Rate limiting
 
@@ -167,14 +178,23 @@ Candid list — these are **not** implemented and should not be assumed:
   (ADR-001). Rate-limit and session state are per-process too.
 - **`trustProxy` is not configured** — behind a reverse proxy, rate limiting
   keys on the proxy IP and `request.ip` is not the real client (only
-  `x-forwarded-proto` is consulted, in the CSRF check).
+  `x-forwarded-proto` is consulted, in the CSRF check). The CSRF Origin
+  check further assumes the proxy overwrites `Host`/`X-Forwarded-Proto`;
+  DNS rebinding can defeat it either way — accepted and documented in
+  ADR-005 (review finding S3).
 - **Unauthenticated `/health`** returning `{"status":"ok"}` is **intentional**
   (liveness probe); it exposes no data and is deliberately rate-limit exempt.
 - **Registration discloses email existence** (409 on duplicate) — deliberate
-  usability trade-off.
+  usability trade-off, partially undoing the login-side timing mitigation
+  (review finding S4); enumeration is bounded by the 30/min register rate
+  limit. Decision and the generic-response alternative: ADR-006.
 - **No HTTPS enforcement in the app itself** — TLS is a deployment concern
   (see [deployment.md](deployment.md)); Secure cookies only apply in
-  production mode.
+  production mode. Since `HOST` defaults to `0.0.0.0`, a **non-loopback bind
+  must run with `NODE_ENV=production`** (Secure cookies) **and HTTPS**
+  (review finding S6); no boot-time guard refuses an unsafe pairing — the
+  policy pairing requirement, with an optional opt-in guard as possible
+  future hardening: ADR-007.
 - **Session GC cannot be disabled via env** (`0` falls back to the default);
   no max-session-per-user cap; no protection against a single user creating
   unbounded sessions (rate limits only slow this).

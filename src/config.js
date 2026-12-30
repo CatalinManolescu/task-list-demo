@@ -8,6 +8,18 @@
 export const DEV_SESSION_SECRET = 'dev-only-insecure-secret-change-me';
 
 /**
+ * Known placeholder secrets that must never be accepted in production: the
+ * dev fallback above and the value shipped in .env.example.
+ */
+export const PLACEHOLDER_SESSION_SECRETS = Object.freeze([
+  DEV_SESSION_SECRET,
+  'change-me-to-a-real-secret-at-least-32-chars'
+]);
+
+/** Minimum production secret length. */
+export const MIN_SESSION_SECRET_LENGTH = 32;
+
+/**
  * Resolve the session secret.
  *
  * Uses SESSION_SECRET from the environment when present, otherwise falls
@@ -21,19 +33,30 @@ function resolveSessionSecret(env) {
 }
 
 /**
- * Fail fast in production if the session secret is missing or still the
- * dev placeholder.
+ * Fail fast in production if the session secret is missing, a known
+ * placeholder (dev fallback or .env.example value), or shorter than
+ * MIN_SESSION_SECRET_LENGTH characters.
  *
  * @param {string} nodeEnv
  * @param {string} sessionSecret
  */
 export function validateSessionSecret(nodeEnv, sessionSecret) {
-  if (
-    nodeEnv === 'production' &&
-    (!sessionSecret || sessionSecret === DEV_SESSION_SECRET)
-  ) {
+  if (nodeEnv !== 'production') {
+    return;
+  }
+  if (!sessionSecret) {
     throw new Error(
       'SESSION_SECRET must be set to a real secret when NODE_ENV=production'
+    );
+  }
+  if (PLACEHOLDER_SESSION_SECRETS.includes(sessionSecret)) {
+    throw new Error(
+      'SESSION_SECRET must not be a known placeholder value when NODE_ENV=production'
+    );
+  }
+  if (sessionSecret.length < MIN_SESSION_SECRET_LENGTH) {
+    throw new Error(
+      `SESSION_SECRET must be at least ${MIN_SESSION_SECRET_LENGTH} characters when NODE_ENV=production`
     );
   }
 }
@@ -51,6 +74,26 @@ function positiveInt(raw, fallback) {
 }
 
 /**
+ * Parse a positive integer that must be present and valid; throws instead of
+ * falling back, so malformed startup values fail fast with a clear message.
+ *
+ * @param {string | undefined} raw
+ * @param {string} name Env var name, for the error message.
+ * @param {number} fallback
+ * @returns {number}
+ */
+function requiredPositiveInt(raw, name, fallback) {
+  if (raw === undefined || raw === '') {
+    return fallback;
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer, got "${raw}"`);
+  }
+  return value;
+}
+
+/**
  * Build a config object from an env-like object (defaults to process.env).
  *
  * @param {NodeJS.ProcessEnv} [env]
@@ -58,7 +101,7 @@ function positiveInt(raw, fallback) {
  */
 export function loadConfig(env = process.env) {
   const config = {
-    port: Number(env.PORT ?? 3000),
+    port: requiredPositiveInt(env.PORT, 'PORT', 3000),
     host: env.HOST ?? '0.0.0.0',
     sessionSecret: resolveSessionSecret(env),
     nodeEnv: env.NODE_ENV ?? 'development',

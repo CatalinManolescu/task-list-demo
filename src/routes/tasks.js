@@ -129,6 +129,9 @@ export default async function tasksRoutes(app, opts) {
     if (!parsed.success) {
       return validationErrorReply(reply, parsed.error);
     }
+    if (Object.keys(parsed.data).length === 0) {
+      return reply.code(400).send({ error: 'at least one field to update is required' });
+    }
     const task = tasks.update(request.user.id, id, parsed.data);
     if (!task) {
       return reply.code(404).send({ error: 'task not found' });

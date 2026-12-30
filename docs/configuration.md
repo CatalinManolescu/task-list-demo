@@ -16,7 +16,7 @@ the environment requires a restart.
 | `HOST` | `0.0.0.0` | Bind address. Set to `127.0.0.1` when running behind a reverse proxy. |
 | `NODE_ENV` | `development` | `production` enables Secure cookies, masks 500 error messages, and enforces `SESSION_SECRET`. Any other value (e.g. `test`) behaves like development for these purposes. |
 | `DB_PATH` | `data/tasks.db` | SQLite file path; `:memory:` for an ephemeral database. The parent directory is created automatically (`src/db.js`). |
-| `SESSION_SECRET` | dev placeholder (`dev-only-insecure-secret-change-me`) | Session secret. **Required in production** — the app throws at startup if it is missing or equal to the placeholder. Use ≥ 32 random characters. |
+| `SESSION_SECRET` | dev placeholder (`dev-only-insecure-secret-change-me`) | Session secret. **Required in production** — the app throws at startup if it is missing, equal to a known placeholder (including the dev fallback and the `.env.example` value), or shorter than 32 characters (review remediation S2). Use ≥ 32 random characters. |
 | `LOG_LEVEL` | `info` | Pino level: `fatal`, `error`, `warn`, `info`, `debug`, `trace`. Passed to the Fastify/pino logger; the app does not validate the value. |
 | `RATE_LIMIT_MAX` | `300` | Global per-IP API rate limit. Stamped onto every route except `/health` (exempt) and the auth routes (stricter, hardcoded at 30 requests/minute). |
 | `RATE_LIMIT_TIME_WINDOW_MS` | `60000` | Rate-limit window in milliseconds. |
@@ -40,8 +40,10 @@ Behavior switches on `NODE_ENV === 'production'`:
 - **`SESSION_SECRET` fail-fast**: `validateSessionSecret()` — called from
   both `loadConfig()` (`src/config.js`) and `buildServer()`
   (`src/server.js`) — throws `SESSION_SECRET must be set to a real secret
-  when NODE_ENV=production` if the secret is missing or is the dev
-  placeholder. The process exits before listening.
+  when NODE_ENV=production` if the secret is missing, is a known
+  placeholder, or is shorter than 32 characters (review remediation S2).
+  The denylist covers the dev fallback (`dev-only-insecure-secret-change-me`)
+  and the `.env.example` value. The process exits before listening.
 - **Secure cookies**: the session cookie is set with `secure: true` only in
   production (`src/server.js`). In development it is not `Secure`, so plain
   HTTP works locally. Cookie flags in both modes: name `sessionId`,

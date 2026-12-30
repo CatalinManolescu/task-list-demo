@@ -48,13 +48,18 @@ export function createUserRepo(db) {
 }
 
 /**
- * Public-safe projection of a user row (strips password_hash defensively).
+ * Public-safe projection of a user row: allowlist of response columns, so
+ * sensitive or future columns (e.g. password_hash) can never leak.
  *
  * @param {{ id: number, email: string, name: string, created_at: string, password_hash?: string }} row
  */
 export function toPublicUser(row) {
-  const { password_hash, ...user } = row;
-  return user;
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    created_at: row.created_at
+  };
 }
 
 export default createUserRepo;

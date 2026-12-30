@@ -273,6 +273,27 @@ describe('tasks', () => {
       });
       expect(res.statusCode).toBe(400);
     });
+
+    it('rejects an empty patch body with 400', async () => {
+      setup();
+      const cookie = await registerAndLogin('alice@example.com', 'Alice');
+      const task = (await createTask(cookie)).json().task;
+      const res = await app.inject({
+        method: 'PATCH',
+        url: `/api/tasks/${task.id}`,
+        headers: { cookie },
+        payload: {}
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBeDefined();
+      // The task is untouched.
+      const after = await app.inject({
+        method: 'GET',
+        url: `/api/tasks/${task.id}`,
+        headers: { cookie }
+      });
+      expect(after.json().task.updated_at).toBe(task.updated_at);
+    });
   });
 
   describe('DELETE /api/tasks/:id', () => {

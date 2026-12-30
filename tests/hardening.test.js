@@ -4,7 +4,11 @@ import { buildServer } from '../src/server.js';
 import { createDb } from '../src/db.js';
 import { runMigrations } from '../src/schema.js';
 import { createSessionStore } from '../src/sessionStore.js';
-import { loadConfig } from '../src/config.js';
+import {
+  loadConfig,
+  validateSessionSecret,
+  PLACEHOLDER_SESSION_SECRETS
+} from '../src/config.js';
 
 const TEST_SECRET = 'a-test-session-secret-with-at-least-32-chars';
 
@@ -426,6 +430,152 @@ describe('m4 hardening', () => {
       expect(config.rateLimitMax).toBe(300);
       expect(config.sessionTtlDays).toBe(7);
       expect(config.logLevel).toBeTypeOf('string');
+    });
+
+    it('get() treats expired rows as missing and removes them', () => {
+      db = createDb(':memory:');
+      runMigrations(db);
+      const store = createSessionStore(db, { ttlMs: 1000, gcIntervalMs: 0 });
+
+      return new Promise((resolve, reject) => {
+        store.set('sid-expired', { cookie: {} }, (err) => {
+          if (err) return reject(err);
+          db.prepare('UPDATE sessions SET expires = ? WHERE sid = ?')
+            .run(Date.now() - 1, 'sid-expired');
+          store.get('sid-expired', (getErr, session) => {
+            try {
+              // The store signals success with a nullish error.
+              expect(getErr ?? null).toBeNull();
+              expect(session).toBeUndefined();
+              // The stale row is deleted on sight, not left for the sweep.
+              const rows = db.prepare('SELECT sid FROM sessions').all();
+              expect(rows).toHaveLength(0);
+              store.close();
+              resolve();
+            } catch (e) {
+              reject(e);
+            }
+          });
+        });
+      });
+    });
+
+    it('app.close() stops the session-store GC timer', async () => {
+      // Fake timer host: vitest's vi is injected per-test, so grab the real
+      // one via dynamic import to patch setInterval before buildServer runs.
+      const { vi } = await import('vitest');
+      vi.useFakeTimers();
+      // Declared outside try so finally can restore it; the spy is installed
+      // after the module graph loads so it wraps vitest's fake-clock
+      // setInterval.
+      let spy;
+      try {
+        db = createDb(':memory:');
+        spy = vi.spyOn(globalThis, 'setInterval');
+        app = buildServer({ db, config: makeConfig({ sessionGcIntervalMs: 60_000 }) });
+        expect(spy).toHaveBeenCalled();
+        // Before close the GC timer is registered with vitest's fake clock.
+        expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+        await app.close();
+        app = undefined;
+        db.close();
+        db = undefined;
+
+        // The onClose hook cleared the interval: no timer left to fire.
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+        spy?.mockRestore();
+      }
+    });
+  });
+
+  describe('config validation (m7)', () => {
+    it('rejects known placeholder secrets in production', () => {
+      for (const placeholder of PLACEHOLDER_SESSION_SECRETS) {
+        expect(() => validateSessionSecret('production', placeholder)).toThrow(
+          /placeholder/i
+        );
+      }
+      // The .env.example placeholder specifically (S2).
+      expect(() =>
+        validateSessionSecret(
+          'production',
+          'change-me-to-a-real-secret-at-least-32-chars'
+        )
+      ).toThrow();
+      // Real secrets of adequate length pass.
+      expect(() =>
+        validateSessionSecret('production', 'a-'.repeat(20) + 'real-secret')
+      ).not.toThrow();
+    });
+
+    it('rejects production secrets shorter than 32 characters', () => {
+      expect(() =>
+        validateSessionSecret('production', 'short-but-not-a-placeholder')
+      ).toThrow(/at least 32/);
+    });
+
+    it('loadConfig fails fast on a malformed PORT', () => {
+      expect(() => loadConfig({ PORT: 'abc' })).toThrow(
+        /PORT must be a positive integer/
+      );
+      expect(() => loadConfig({ PORT: '0' })).toThrow(/PORT/);
+      expect(() => loadConfig({ PORT: '-1' })).toThrow(/PORT/);
+      expect(() => loadConfig({ PORT: '3.5' })).toThrow(/PORT/);
+      // Valid values still parse; unset falls back to the default.
+      expect(loadConfig({ PORT: '8080' }).port).toBe(8080);
+      expect(loadConfig({}).port).toBe(3000);
+    });
+  });
+
+  describe('request body limit (m7)', () => {
+    it('rejects bodies above 64 KiB with 413 {error}', async () => {
+      setup();
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/auth/register',
+        payload: { email: 'big@example.com', password: 'x'.repeat(100_000), name: 'B' }
+      });
+      expect(res.statusCode).toBe(413);
+      expect(res.json().error).toBeDefined();
+      expect(res.json().code).toBe('FST_ERR_CTP_BODY_TOO_LARGE');
+    });
+
+    it('accepts the largest legitimate payload (5000-char description)', async () => {
+      setup();
+      const cookie = await registerAndLogin();
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/tasks',
+        headers: { cookie },
+        payload: { title: 'big ok', description: 'd'.repeat(5000) }
+      });
+      expect(res.statusCode).toBe(201);
+    });
+  });
+
+  describe('static routes are unmetered (m7)', () => {
+    it('static asset requests do not consume the API rate-limit bucket', async () => {
+      setup({ rateLimitMax: 3 });
+      // Exhaust the global API bucket (limit 3).
+      for (let i = 0; i < 3; i++) {
+        const res = await app.inject({ method: 'GET', url: '/api/auth/me' });
+        expect([200, 401]).toContain(res.statusCode);
+      }
+      const limited = await app.inject({ method: 'GET', url: '/api/auth/me' });
+      expect(limited.statusCode).toBe(429);
+
+      // Static routes are exempt: still served while the API bucket is dead.
+      for (const url of ['/', '/app.js', '/styles.css']) {
+        const asset = await app.inject({ method: 'GET', url });
+        expect(asset.statusCode).toBe(200);
+        expect(asset.headers['x-ratelimit-limit']).toBeUndefined();
+      }
+      // And they do not reset/extend the exhausted bucket.
+      const stillLimited = await app.inject({ method: 'GET', url: '/api/auth/me' });
+      expect(stillLimited.statusCode).toBe(429);
     });
   });
 });
