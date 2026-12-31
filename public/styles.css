@@ -358,7 +358,7 @@ textarea {
   select,
   .btn,
   .filter-buttons button,
-  .auth-tabs [role="tab"] {
+  .auth-tabs button {
     min-height: var(--tap);
   }
 }
@@ -441,7 +441,8 @@ textarea {
   border-radius: var(--radius-pill);
 }
 
-.auth-tabs [role="tab"] {
+/* Toggle buttons (ux-review finding 7 downgraded from role=tab). */
+.auth-tabs button {
   font: inherit;
   font-weight: 600;
   padding: 0.5rem 0.9rem;
@@ -454,13 +455,16 @@ textarea {
     box-shadow 0.15s ease;
 }
 
-.auth-tabs [role="tab"]:hover {
+.auth-tabs button:hover {
   color: var(--text);
 }
 
-.auth-tabs [role="tab"][aria-selected="true"] {
+/* Selected state uses --accent-strong: text-on-light AA contrast
+   (ux-review finding 9). Dark mode redefines --accent-strong (#6366f1),
+   which stays correct on the dark pill. */
+.auth-tabs button[aria-pressed="true"] {
   background: var(--surface);
-  color: var(--accent);
+  color: var(--accent-strong);
   box-shadow: var(--shadow-sm);
 }
 
@@ -538,9 +542,11 @@ textarea {
   color: var(--accent);
 }
 
+/* Pressed state uses --accent-strong for AA text contrast on light mode
+   (ux-review finding 9); dark mode's --accent-strong stays correct. */
 .filter-buttons button[aria-pressed="true"] {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-strong);
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -610,6 +616,32 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Dismiss (×) button for the toast (ux-review finding 11). */
+.undo-toast-dismiss {
+  font: inherit;
+  line-height: 1;
+  padding: 0.2rem 0.4rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.undo-toast-dismiss:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Shared error toast (ux-review finding 2): same shell as .undo-toast,
+   danger styling; .form-error sets margin, kill it for a fixed toast. */
+.error-toast {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger-text);
+  margin: 0;
 }
 
 /* ---------------------------------------------------------------------------
@@ -738,6 +770,15 @@ textarea {
 
 .due-chip {
   color: var(--muted);
+}
+
+/* Overdue due-date chip (ux-review finding 12): danger tokens when
+   due_at < now and the task is not done. */
+.due-chip-overdue {
+  color: var(--danger-text);
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  font-weight: 600;
 }
 
 .task-actions {
