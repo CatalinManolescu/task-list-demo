@@ -455,6 +455,55 @@ append-only migrations, per-user isolation.
 - Tests: `tests/export.test.js` (16 tests incl. isolation, RFC 4180
   round-trip, injection prefixes, header/filename assertions).
 
+### ux-review-fixes — ✅ done
+
+Remediation of the remaining valid findings from the 2026-12-30 UX review
+(`.ai/reviews/2026-12-30-ux-review.md`; findings 2–18, finding 1 landed
+earlier with the account-controls work / ADR-013). Frontend-only
+(`public/`), CSP-clean vanilla JS, no backend or test changes.
+
+**Findings addressed**
+- **2** shared visible error toast (`#error-toast`) for mutation failures,
+  alongside `announce()`.
+- **3** `selectedTagNames` cleared on logout/account-delete/auth submit;
+  pruned against `allTags` in `renderTagFilterChips()`.
+- **4** focus captured by task `data-id` + aria-label before re-render and
+  restored after mutation-triggered reloads (graceful fallback).
+- **5** in-flight guards: Add task / Edit save / Change password / Delete
+  account buttons disabled with pending text; Load more gets
+  disabled/"Loading…" state.
+- **6** `#auth-banner` session-expiry banner on the auth view; both views
+  start `hidden` so `boot()` never flashes the login form.
+- **7** auth tabs downgraded from misdeclared `role=tablist/tab` to toggle
+  buttons with `aria-pressed` (ADR-014).
+- **8** `.empty-state` card wired for a brand-new empty account with
+  distinct copy vs. the filtered-empty message.
+- **9** selected auth tab / pressed filter chip text uses
+  `--accent-strong` (AA on light; dark mode unchanged).
+- **10** native `confirm()` replaced: reusable `#confirm-dialog` for the
+  irreversible permanent delete; soft delete goes straight to the undo
+  toast (ADR-014).
+- **11** undo toast pauses its dismiss timer on hover/focus and gains a
+  dismiss (×) button.
+- **12** due-date chips at minute precision with a `.due-chip-overdue`
+  danger treatment when overdue and not done.
+- **13** proper pluralization ("1 task"/"N tasks", "Showing X of Y").
+- **14** export anchors aria-disabled and href-less in trash mode
+  (export is active-tasks-only, ADR-012).
+- **15** 20-tag cap now announced + toasted; `role="group"` added to
+  `#tag-filter-row`.
+- **16** client-side auth validation (required fields, 8-char password on
+  register) with focus-to-invalid.
+- **17** orphan-tag-on-failed-save tradeoff documented (ADR-014 + code
+  comments); no behavior change.
+- **18** redundant `if/else` in `renderTasks` simplified; the
+  `overflow-x: hidden` rule kept as-is.
+
+**Verification**
+- `node --check public/app.js` (parse); manual review that user-bar hidden
+  rule, generation guard, tag AND semantics, trash view, and undo toast
+  behaviors are preserved.
+
 ### m9-p2-solid — 📋 planned
 
 P2 feature batch (solidify). Builds on m8: m9.2 assumes m8.2's soft delete

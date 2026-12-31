@@ -101,10 +101,19 @@ let totalTasks = 0;
 // Not persisted (never restore a surprising view on next login).
 let trashMode = false;
 
-// Undo toast state (ADR-009): one reusable toast, ~5 s auto-dismiss.
+// Undo toast state (ADR-009): one reusable toast, ~5 s auto-dismiss. The
+// timer pauses while the pointer hovers or focus is inside the toast
+// (ux-review finding 11); undoRemainingMs/undoExpiresAt track the pause.
 const UNDO_TOAST_MS = 5000;
 let undoTimer = null;
 let undoTask = null;
+let undoExpiresAt = 0;
+let undoRemainingMs = UNDO_TOAST_MS;
+
+// Shared error toast state (ux-review finding 2): visible counterpart to
+// announce() for mutation failures; auto-dismisses after 6 s.
+const ERROR_TOAST_MS = 6000;
+let errorToastTimer = null;
 
 // ---------------------------------------------------------------------------
 // API helpers
@@ -143,6 +152,87 @@ function showError(el, message) {
 
 function announce(message) {
   $('live-region').textContent = message;
+}
+
+/**
+ * Show the shared error toast for mutation failures (ux-review finding 2),
+ * so sighted users get visible feedback in addition to announce().
+ */
+function showErrorToast(message) {
+  $('error-toast-text').textContent = message; // never innerHTML
+  $('error-toast').hidden = false;
+  clearTimeout(errorToastTimer);
+  errorToastTimer = setTimeout(hideErrorToast, ERROR_TOAST_MS);
+}
+
+function hideErrorToast() {
+  clearTimeout(errorToastTimer);
+  errorToastTimer = null;
+  $('error-toast').hidden = true;
+}
+
+// ---------------------------------------------------------------------------
+// Confirm dialog (ux-review finding 10 / ADR-014)
+// ---------------------------------------------------------------------------
+
+let confirmResolve = null;
+
+/**
+ * Promise-based replacement for native confirm(): shows the reusable
+ * <dialog> and resolves true only when the user confirms (Cancel, Esc, or
+ * backdrop cancel resolve false).
+ */
+function confirmDialog({ title, message, confirmLabel }) {
+  $('confirm-dialog-title').textContent = title;
+  $('confirm-dialog-message').textContent = message; // never innerHTML
+  $('confirm-ok').textContent = confirmLabel;
+  $('confirm-dialog').showModal();
+  $('confirm-cancel').focus();
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
+}
+
+function settleConfirm(result) {
+  const resolve = confirmResolve;
+  confirmResolve = null; // clear before close() so its handler is a no-op
+  $('confirm-dialog').close();
+  resolve?.(result);
+}
+
+// ---------------------------------------------------------------------------
+// Focus preservation across list re-renders (ux-review finding 4)
+// ---------------------------------------------------------------------------
+
+/**
+ * Remember which task item + control had focus before a mutation-triggered
+ * re-render removes it from the DOM.
+ */
+function captureListFocus() {
+  const active = document.activeElement;
+  if (!active || active === document.body) return null;
+  const item = active.closest?.('.task-item');
+  if (!item) return null;
+  return { taskId: item.dataset.id, label: active.getAttribute('aria-label') };
+}
+
+/**
+ * Re-focus the same control (matched by aria-label) in the re-rendered
+ * item; falls back to the item's first button, or does nothing when the
+ * task is gone (e.g. deleted) — graceful by design.
+ */
+function restoreListFocus(captured) {
+  if (!captured) return;
+  const item = $('task-list').querySelector(
+    `.task-item[data-id="${CSS.escape(captured.taskId)}"]`
+  );
+  if (!item) return;
+  const buttons = [...item.querySelectorAll('button')];
+  const match =
+    (captured.label &&
+      buttons.find((b) => b.getAttribute('aria-label') === captured.label)) ||
+    buttons[0];
+  match?.focus();
 }
 
 // ---------------------------------------------------------------------------
@@ -238,7 +328,13 @@ function createChipInput({ containerId, inputId }) {
   function commit() {
     const name = input.value.trim();
     if (!name) return false;
-    if (!selected.includes(name) && selected.length < 20) {
+    if (selected.includes(name)) {
+      // Duplicate: just drop the typed text.
+    } else if (selected.length >= 20) {
+      // Announce the cap instead of failing silently (ux-review finding 15).
+      announce('Tag limit reached: 20 tags per task.');
+      showErrorToast('Tag limit reached: 20 tags per task.');
+    } else {
       selected.push(name);
       render();
     }
@@ -283,6 +379,11 @@ const editTags = createChipInput({
 
 /** Rebuild the toggle-chip filter row from the caller's tags. */
 function renderTagFilterChips() {
+  // Prune selections whose tag no longer exists (e.g. after an account
+  // switch; ux-review finding 3). Caller reloads the list when pruned.
+  selectedTagNames = selectedTagNames.filter((name) =>
+    allTags.some((tag) => tag.name === name)
+  );
   const row = $('tag-filter-row');
   row.replaceChildren();
   row.hidden = allTags.length === 0 || trashMode;
@@ -332,12 +433,53 @@ function showView(name, focusTarget) {
 
 function setAuthTab(tab) {
   const isLogin = tab === 'login';
-  $('tab-login').setAttribute('aria-selected', String(isLogin));
-  $('tab-register').setAttribute('aria-selected', String(!isLogin));
+  // Toggle buttons with aria-pressed, not an ARIA tablist (finding 7).
+  $('tab-login').setAttribute('aria-pressed', String(isLogin));
+  $('tab-register').setAttribute('aria-pressed', String(!isLogin));
   $('login-form').hidden = !isLogin;
   $('register-form').hidden = isLogin;
   $('auth-heading').textContent = isLogin ? 'Sign in' : 'Create account';
   (isLogin ? $('login-email') : $('register-name')).focus();
+}
+
+/**
+ * Client-side auth validation (ux-review finding 16): mirrors the
+ * create-form pattern — show the error element and focus the invalid
+ * field. The server still re-validates everything.
+ */
+function validateAuthForm(kind) {
+  const errorEl = $(`${kind}-error`);
+  if (kind === 'login') {
+    const email = $('login-email').value.trim();
+    const password = $('login-password').value;
+    if (!email) {
+      showError(errorEl, 'Email is required.');
+      $('login-email').focus();
+      return false;
+    }
+    if (!password) {
+      showError(errorEl, 'Password is required.');
+      $('login-password').focus();
+      return false;
+    }
+    return true;
+  }
+  if (!$('register-name').value.trim()) {
+    showError(errorEl, 'Name is required.');
+    $('register-name').focus();
+    return false;
+  }
+  if (!$('register-email').value.trim()) {
+    showError(errorEl, 'Email is required.');
+    $('register-email').focus();
+    return false;
+  }
+  if ($('register-password').value.length < 8) {
+    showError(errorEl, 'Password must be at least 8 characters.');
+    $('register-password').focus();
+    return false;
+  }
+  return true;
 }
 
 async function handleAuthSubmit(event, kind) {
@@ -345,6 +487,9 @@ async function handleAuthSubmit(event, kind) {
   const form = event.currentTarget;
   const errorEl = $(`${kind}-error`);
   showError(errorEl, '');
+  hideErrorToast(); // a failed sign-in is not a "mutation failure" toast
+  showError($('auth-banner'), ''); // clear any stale session-expiry banner
+  if (!validateAuthForm(kind)) return;
 
   const body =
     kind === 'login'
@@ -373,6 +518,8 @@ async function handleAuthSubmit(event, kind) {
   }
 
   currentUser = data.user;
+  // Tag selections belong to the previous session (finding 3).
+  selectedTagNames = [];
   form.reset();
   await enterTaskView($('create-heading'));
   announce(kind === 'login' ? 'Signed in.' : 'Account created.');
@@ -381,6 +528,7 @@ async function handleAuthSubmit(event, kind) {
 async function logout() {
   await api('/api/auth/logout', { method: 'POST' });
   currentUser = null;
+  selectedTagNames = []; // finding 3: never carry filters across sessions
   showView('auth', $('auth-heading'));
   announce('Signed out.');
 }
@@ -404,16 +552,27 @@ async function handleChangePassword(event) {
   showError(errorEl, '');
   successEl.hidden = true;
 
+  // In-flight guard (finding 5).
+  const submitBtn = $('change-password-form').querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Changing…';
+  const done = () => {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Change password';
+  };
+
   const currentPassword = $('cp-current').value;
   const newPassword = $('cp-new').value;
   const confirm = $('cp-confirm').value;
 
   if (newPassword !== confirm) {
     showError(errorEl, 'New passwords do not match.');
+    done();
     return;
   }
   if (newPassword.length < 8) {
     showError(errorEl, 'New password must be at least 8 characters.');
+    done();
     return;
   }
 
@@ -423,6 +582,7 @@ async function handleChangePassword(event) {
   });
 
   if (!ok) {
+    done();
     if (status === 401) {
       showError(errorEl, 'Current password is incorrect.');
     } else {
@@ -431,6 +591,7 @@ async function handleChangePassword(event) {
     return;
   }
 
+  done();
   $('change-password-form').reset();
   successEl.textContent = 'Password changed. Other sessions were signed out.';
   successEl.hidden = false;
@@ -461,10 +622,19 @@ async function handleDeleteAccount(event) {
   const errorEl = $('delete-account-error');
   showError(errorEl, '');
 
+  // In-flight guard (finding 5).
+  const confirmBtn = $('delete-account-confirm');
+  confirmBtn.disabled = true;
+  confirmBtn.textContent = 'Deleting…';
+
   const { ok, status, data } = await api('/api/account', {
     method: 'DELETE',
     body: { password: $('delete-account-password').value }
   });
+
+  // Re-enable for a possible retry; the dialog closes on success anyway.
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = 'Delete forever';
 
   if (!ok) {
     if (status === 401) {
@@ -477,6 +647,7 @@ async function handleDeleteAccount(event) {
 
   $('delete-account-dialog').close();
   currentUser = null;
+  selectedTagNames = []; // finding 3: account is gone; drop its tag filters
   showView('auth', $('auth-heading'));
   announce('Account deleted.');
 }
@@ -484,6 +655,23 @@ async function handleDeleteAccount(event) {
 // ---------------------------------------------------------------------------
 // Task view
 // ---------------------------------------------------------------------------
+
+/**
+ * Build the due-date chip (ux-review findings 12): minute precision, and
+ * an overdue treatment (danger tokens) when the due date has passed and
+ * the task is not done.
+ */
+function buildDueChip(task) {
+  const d = new Date(task.due_at);
+  if (Number.isNaN(d.getTime())) return null;
+  const chip = document.createElement('span');
+  const overdue = d.getTime() < Date.now() && task.status !== 'done';
+  chip.className = overdue ? 'badge due-chip due-chip-overdue' : 'badge due-chip';
+  chip.textContent = overdue
+    ? `Overdue: ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+    : `Due ${d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
+  return chip;
+}
 
 function localInputValue(iso) {
   // 'YYYY-MM-DDTHH:mm' in local time for <input type="datetime-local">.
@@ -519,6 +707,25 @@ function syncExportLinks(params) {
   }
 }
 
+/**
+ * Export is active-tasks-only (ADR-012), so in trash mode the anchors go
+ * aria-disabled and href-less instead of keeping stale filter hrefs
+ * (ux-review finding 14; the account dialog is unreachable there anyway).
+ */
+function setExportLinksEnabled(enabled) {
+  for (const id of ['export-csv-link', 'export-json-link']) {
+    const link = $(id);
+    if (enabled) {
+      link.removeAttribute('aria-disabled');
+      link.removeAttribute('tabindex');
+    } else {
+      link.setAttribute('aria-disabled', 'true');
+      link.setAttribute('tabindex', '-1');
+      link.removeAttribute('href');
+    }
+  }
+}
+
 async function loadTasks(reset = true) {
   const generation = ++loadGeneration;
   if (trashMode) {
@@ -545,10 +752,12 @@ async function loadTasks(reset = true) {
   params.set('sort', view.sort);
   params.set('order', view.order);
   syncExportLinks(params);
+  setExportLinksEnabled(true);
   params.set('limit', String(PAGE_SIZE));
   params.set('offset', String(reset ? 0 : loadedCount));
 
   const statusEl = $('list-status');
+  const focusHint = captureListFocus(); // finding 4: survive the re-render
   const { ok, status, data } = await api(`/api/tasks?${params}`);
   if (generation !== loadGeneration) {
     return; // a newer loadTasks() is in flight; drop this stale response
@@ -569,12 +778,18 @@ async function loadTasks(reset = true) {
   }
   loadedCount += data.tasks.length;
   renderTasks(data.tasks, !reset);
+  if (reset) {
+    restoreListFocus(focusHint);
+  }
   updateLoadMore();
 }
 
 function updateLoadMore() {
   const btn = $('load-more-btn');
   btn.hidden = loadedCount >= totalTasks;
+  // Never leave the button stuck in the "Loading…" state (finding 5).
+  btn.disabled = false;
+  btn.textContent = 'Load more';
 }
 
 // ---------------------------------------------------------------------------
@@ -587,6 +802,7 @@ async function loadTrash(reset = true, generation = ++loadGeneration) {
   params.set('offset', String(reset ? 0 : loadedCount));
 
   const statusEl = $('list-status');
+  const focusHint = captureListFocus(); // finding 4: survive the re-render
   const { ok, status, data } = await api(`/api/tasks/trash?${params}`);
   if (generation !== loadGeneration) {
     return; // a newer load is in flight; drop this stale response
@@ -606,7 +822,15 @@ async function loadTrash(reset = true, generation = ++loadGeneration) {
   }
   loadedCount += data.tasks.length;
   renderTrash(data.tasks, !reset);
+  if (reset) {
+    restoreListFocus(focusHint);
+  }
   updateLoadMore();
+}
+
+/** "1 task" vs "N tasks" (ux-review finding 13). */
+function pluralTasks(count) {
+  return `${count} ${count === 1 ? 'task' : 'tasks'}`;
 }
 
 function renderTrash(tasks, append = false) {
@@ -617,7 +841,7 @@ function renderTrash(tasks, append = false) {
   $('list-status').textContent =
     loadedCount === 0
       ? 'Trash is empty.'
-      : `${loadedCount} of ${totalTasks} trashed task(s) loaded`;
+      : `Showing ${pluralTasks(loadedCount)} of ${pluralTasks(totalTasks)} loaded`;
 
   for (const task of tasks) {
     list.append(renderTrashItem(task));
@@ -637,13 +861,13 @@ function renderTrashItem(task) {
   head.append(title);
   item.append(head);
 
-  if (task.due_at) {
+  const dueChip = task.due_at ? buildDueChip(task) : null;
+  if (dueChip) {
+    item.append(dueChip);
+  } else if (task.due_at) {
     const due = document.createElement('span');
     due.className = 'badge due-chip';
-    const d = new Date(task.due_at);
-    due.textContent = Number.isNaN(d.getTime())
-      ? task.due_at
-      : `Due ${d.toLocaleString()}`;
+    due.textContent = task.due_at;
     item.append(due);
   }
 
@@ -680,7 +904,9 @@ async function restoreTask(task) {
     await dropToAuthView();
     return;
   } else {
-    announce(errorMessage(data, 'Could not restore task.'));
+    const message = errorMessage(data, 'Could not restore task.');
+    announce(message);
+    showErrorToast(message); // finding 2: visible feedback too
   }
   // Tags came back with the restore (ADR-011 keeps links on trash);
   // refresh the tag list in case it is stale.
@@ -688,24 +914,28 @@ async function restoreTask(task) {
   await loadTasks();
 }
 
-function confirmPermanentDelete(task) {
-  if (!confirm(`Permanently delete "${task.title}"? This cannot be undone.`)) {
+async function confirmPermanentDelete(task) {
+  // Styled confirm dialog instead of native confirm() (finding 10).
+  const okToPurge = await confirmDialog({
+    title: 'Delete forever',
+    message: `Permanently delete "${task.title}"? This cannot be undone.`,
+    confirmLabel: 'Delete forever'
+  });
+  if (!okToPurge) return;
+  const { ok, status, data } = await api(`/api/tasks/${task.id}/permanent`, {
+    method: 'DELETE'
+  });
+  if (ok) {
+    announce(`Task "${task.title}" permanently deleted.`);
+  } else if (status === 401) {
+    await dropToAuthView();
     return;
+  } else {
+    const message = errorMessage(data, 'Could not delete task.');
+    announce(message);
+    showErrorToast(message); // finding 2
   }
-  (async () => {
-    const { ok, status, data } = await api(`/api/tasks/${task.id}/permanent`, {
-      method: 'DELETE'
-    });
-    if (ok) {
-      announce(`Task "${task.title}" permanently deleted.`);
-    } else if (status === 401) {
-      await dropToAuthView();
-      return;
-    } else {
-      announce(errorMessage(data, 'Could not delete task.'));
-    }
-    await loadTasks();
-  })();
+  await loadTasks();
 }
 
 function setTrashMode(enabled) {
@@ -715,6 +945,9 @@ function setTrashMode(enabled) {
   btn.setAttribute('aria-pressed', String(enabled));
   // The tag filter row only applies to the active-task list (ADR-011).
   renderTagFilterChips();
+  // Export is active-tasks-only (ADR-012): disable the anchors in trash
+  // mode instead of leaving stale hrefs (finding 14).
+  setExportLinksEnabled(!enabled);
 }
 
 // ---------------------------------------------------------------------------
@@ -726,9 +959,29 @@ function showUndoToast(task) {
   const toast = $('undo-toast');
   $('undo-toast-text').textContent = `Task "${task.title}" deleted.`;
   toast.hidden = false;
-  clearTimeout(undoTimer);
-  undoTimer = setTimeout(hideUndoToast, UNDO_TOAST_MS);
+  startUndoTimer(UNDO_TOAST_MS);
   announce(`Task "${task.title}" deleted. Undo available for 5 seconds.`);
+}
+
+function startUndoTimer(delayMs) {
+  clearTimeout(undoTimer);
+  undoRemainingMs = delayMs;
+  undoExpiresAt = Date.now() + delayMs;
+  undoTimer = setTimeout(hideUndoToast, delayMs);
+}
+
+/** Pause the auto-dismiss (hover/focus, finding 11), keeping remaining ms. */
+function pauseUndoTimer() {
+  if (!undoTimer) return;
+  clearTimeout(undoTimer);
+  undoTimer = null;
+  undoRemainingMs = Math.max(0, undoExpiresAt - Date.now());
+}
+
+/** Resume with the remaining time; a no-op when the toast is hidden. */
+function resumeUndoTimer() {
+  if (undoTimer || undoTask === null) return;
+  startUndoTimer(undoRemainingMs);
 }
 
 function hideUndoToast() {
@@ -751,13 +1004,23 @@ async function undoDelete() {
     await dropToAuthView();
     return;
   } else {
-    announce(errorMessage(data, 'Could not restore task.'));
+    const message = errorMessage(data, 'Could not restore task.');
+    announce(message);
+    showErrorToast(message); // finding 2
   }
   await loadTasks();
 }
 
 async function dropToAuthView() {
   currentUser = null;
+  selectedTagNames = []; // finding 3: session is over; drop its filters
+  // Visible banner next to the announced message (finding 6).
+  showError(
+    $('auth-banner'),
+    'Your session expired. Please sign in again.'
+  );
+  // Hide the error toast so it does not overlap the auth view.
+  hideErrorToast();
   showView('auth', $('auth-heading'));
   announce('Your session expired. Please sign in again.');
 }
@@ -769,17 +1032,38 @@ function renderTasks(tasks, append = false) {
   }
   const statusEl = $('list-status');
   if (!append || tasks.length === 0) {
+    // Distinct copy for a brand-new account vs. an empty filtered result
+    // (finding 8); proper pluralization (finding 13).
     statusEl.textContent =
       loadedCount === 0
-        ? 'No tasks match.'
-        : `${loadedCount} of ${totalTasks} task(s) loaded`;
-  } else {
-    statusEl.textContent = `${loadedCount} of ${totalTasks} task(s) loaded`;
+        ? hasActiveFilters()
+          ? 'No tasks match your filters.'
+          : 'No tasks yet. Add your first one above.'
+        : `Showing ${pluralTasks(loadedCount)} of ${pluralTasks(totalTasks)} loaded`;
+  }
+
+  if (tasks.length === 0 && loadedCount === 0 && !hasActiveFilters()) {
+    // Brand-new empty list: show the designed .empty-state card (finding 8).
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+    empty.textContent = 'No tasks yet. Add your first one above.';
+    list.append(empty);
+    return;
   }
 
   for (const task of tasks) {
     list.append(renderTaskItem(task));
   }
+}
+
+/** True when any search / status / priority / tag filter narrows the list. */
+function hasActiveFilters() {
+  return Boolean(
+    $('search-input').value.trim() ||
+      view.status ||
+      view.priority ||
+      selectedTagNames.length > 0
+  );
 }
 
 function renderTaskItem(task) {
@@ -814,13 +1098,16 @@ function renderTaskItem(task) {
   meta.append(priorityBadge);
 
   if (task.due_at) {
-    const due = document.createElement('span');
-    due.className = 'badge due-chip';
-    const d = new Date(task.due_at);
-    due.textContent = Number.isNaN(d.getTime())
-      ? task.due_at
-      : `Due ${d.toLocaleString()}`;
-    meta.append(due);
+    const due = buildDueChip(task) ?? null;
+    if (due) {
+      due.title = task.due_at; // full ISO timestamp for precision
+      meta.append(due);
+    } else {
+      const fallback = document.createElement('span');
+      fallback.className = 'badge due-chip';
+      fallback.textContent = task.due_at;
+      meta.append(fallback);
+    }
   }
   // Read-only tag chips (ADR-011); textContent only, CSP-clean.
   if (Array.isArray(task.tags) && task.tags.length > 0) {
@@ -856,6 +1143,7 @@ function renderTaskItem(task) {
     statusSelect.append(option);
   }
   statusSelect.addEventListener('change', async () => {
+    const focusHint = captureListFocus(); // finding 4
     const { ok, data } = await api(`/api/tasks/${task.id}`, {
       method: 'PATCH',
       body: { status: statusSelect.value }
@@ -863,8 +1151,11 @@ function renderTaskItem(task) {
     if (ok) {
       announce(`Task "${task.title}" marked ${statusSelect.value.replace('_', ' ')}.`);
       await loadTasks();
+      restoreListFocus(focusHint);
     } else {
-      announce('Could not update task.');
+      const message = errorMessage(data, 'Could not update task.');
+      announce(message);
+      showErrorToast(message); // finding 2: visible feedback too
       await loadTasks();
     }
   });
@@ -890,23 +1181,28 @@ function renderTaskItem(task) {
   return item;
 }
 
-function confirmDelete(task) {
-  if (!confirm(`Delete "${task.title}"?`)) return; // only alert-style UI allowed
-  (async () => {
-    const { ok, status, data } = await api(`/api/tasks/${task.id}`, {
-      method: 'DELETE'
-    });
-    if (ok) {
-      // Soft delete (ADR-009): offer undo via the toast; the task also
-      // stays in the trash view for 30 days if the toast expires.
-      showUndoToast(task);
-    } else if (status === 401) {
-      await dropToAuthView();
-    } else {
-      announce(errorMessage(data, 'Could not delete task.'));
-    }
-    await loadTasks();
-  })();
+async function confirmDelete(task) {
+  // Soft delete is undoable (ADR-009), so delete directly and rely on the
+  // undo toast for the escape hatch (finding 10); the styled confirm
+  // dialog stays reserved for the irreversible permanent delete.
+  const focusHint = captureListFocus(); // finding 4
+  const { ok, status, data } = await api(`/api/tasks/${task.id}`, {
+    method: 'DELETE'
+  });
+  if (ok) {
+    // Soft delete (ADR-009): offer undo via the toast; the task also
+    // stays in the trash view for 30 days if the toast expires.
+    showUndoToast(task);
+  } else if (status === 401) {
+    await dropToAuthView();
+    return;
+  } else {
+    const message = errorMessage(data, 'Could not delete task.');
+    announce(message);
+    showErrorToast(message); // finding 2
+  }
+  await loadTasks();
+  restoreListFocus(focusHint);
 }
 
 // ---------------------------------------------------------------------------
@@ -918,10 +1214,18 @@ async function handleCreate(event) {
   const errorEl = $('create-error');
   showError(errorEl, '');
 
+  // In-flight guard (finding 5): disable the submit button so a double
+  // click cannot create duplicate tasks.
+  const submitBtn = $('create-form').querySelector('button[type="submit"]');
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Adding…';
+
   const title = $('task-title').value.trim();
   if (!title) {
     showError(errorEl, 'Title is required.');
     $('task-title').focus();
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Add task';
     return;
   }
   const dueValue = $('task-due').value;
@@ -938,6 +1242,8 @@ async function handleCreate(event) {
     body
   });
   if (!ok) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Add task';
     if (status === 401) {
       await dropToAuthView();
       return;
@@ -948,13 +1254,16 @@ async function handleCreate(event) {
 
   // Tag chips (ADR-011): commit any pending text, resolve names to ids
   // (creating missing tags), then link via the create → PATCH sequence
-  // (POST has no tags field).
+  // (POST has no tags field). Note (finding 17): tags created here can be
+  // orphaned if the link PATCH fails — an accepted tradeoff, ADR-014.
   createTags.commit();
   const tagNames = createTags.chips();
   let tagIds = [];
   if (tagNames.length > 0) {
     const ids = await resolveTagIds(tagNames);
     if (!ids) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Add task';
       showError(errorEl, 'Could not save tags.');
       return;
     }
@@ -967,6 +1276,8 @@ async function handleCreate(event) {
       body: { tags: tagIds }
     });
     if (!linked.ok) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Add task';
       if (linked.status === 401) {
         await dropToAuthView();
         return;
@@ -978,6 +1289,8 @@ async function handleCreate(event) {
     }
   }
 
+  submitBtn.disabled = false;
+  submitBtn.textContent = 'Add task';
   $('create-form').reset();
   createTags.reset();
   announce(`Task "${data.task.title}" created.`);
@@ -1012,10 +1325,21 @@ async function handleEditSave(event) {
   const errorEl = $('edit-error');
   showError(errorEl, '');
 
+  // In-flight guard (finding 5): prevent a double Save from firing two
+  // PATCHes while the first is still in flight.
+  const saveBtn = $('edit-save');
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving…';
+  const done = () => {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save';
+  };
+
   const title = $('edit-title').value.trim();
   if (!title) {
     showError(errorEl, 'Title is required.');
     $('edit-title').focus();
+    done();
     return;
   }
   const dueValue = $('edit-due').value;
@@ -1035,6 +1359,9 @@ async function handleEditSave(event) {
   if (tagNames.length > 0) {
     const ids = await resolveTagIds(tagNames);
     if (!ids) {
+      done();
+      // Note (finding 17): names resolved/created above can be orphaned if
+      // the PATCH below fails — an accepted tradeoff, ADR-014.
       showError(errorEl, 'Could not save tags.');
       return;
     }
@@ -1048,6 +1375,7 @@ async function handleEditSave(event) {
     body
   });
   if (!ok) {
+    done();
     if (status === 401) {
       $('edit-dialog').close();
       await dropToAuthView();
@@ -1057,6 +1385,7 @@ async function handleEditSave(event) {
     return;
   }
 
+  done();
   $('edit-dialog').close();
   announce(`Task "${data.task.title}" updated.`);
   await loadTags();
@@ -1076,6 +1405,10 @@ async function enterTaskView(focusTarget) {
 async function boot() {
   loadViewPrefs();
   syncViewControls();
+  // Both views start hidden in index.html; whichever branch runs below
+  // reveals exactly one, so signed-in users never see a login-form flash
+  // (finding 6). If /api/auth/me itself hangs, the user stays on the
+  // minimal blank shell — an acceptable, non-misleading tradeoff.
   const { ok, data } = await api('/api/auth/me');
   if (ok) {
     currentUser = data.user;
@@ -1153,6 +1486,12 @@ $('sort-order').addEventListener('change', async () => {
 });
 
 $('load-more-btn').addEventListener('click', async () => {
+  // In-flight guard with visible feedback (finding 5); updateLoadMore()
+  // clears the state once the page is rendered.
+  const btn = $('load-more-btn');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
   await loadTasks(false);
   announce(`Loaded more tasks. Showing ${loadedCount} of ${totalTasks}.`);
 });
@@ -1164,5 +1503,35 @@ $('trash-toggle-btn').addEventListener('click', async () => {
 });
 
 $('undo-btn').addEventListener('click', undoDelete);
+
+// Toast auto-dismiss: pause on hover/focus, resume with the remaining
+// time on leave/blur; × dismisses (finding 11).
+const undoToast = $('undo-toast');
+undoToast.addEventListener('pointerenter', pauseUndoTimer);
+undoToast.addEventListener('focusin', pauseUndoTimer);
+undoToast.addEventListener('pointerleave', resumeUndoTimer);
+undoToast.addEventListener('focusout', (event) => {
+  if (!undoToast.contains(event.relatedTarget)) resumeUndoTimer();
+});
+$('undo-dismiss-btn').addEventListener('click', hideUndoToast);
+
+// Shared error toast (finding 2): dismissible; also clears on a fresh
+// sign-in attempt and when dropping to the auth view.
+$('error-toast-dismiss').addEventListener('click', hideErrorToast);
+
+// Confirm dialog (finding 10 / ADR-014): Cancel or Esc/backdrop cancel
+// resolve false, the styled danger button resolves true.
+$('confirm-cancel').addEventListener('click', () => settleConfirm(false));
+$('confirm-ok').addEventListener('click', () => settleConfirm(true));
+$('confirm-dialog').addEventListener('cancel', (event) => {
+  event.preventDefault();
+  settleConfirm(false);
+});
+$('confirm-dialog').addEventListener('close', () => {
+  // Covers Escape/backdrop paths that never hit the buttons above.
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  resolve?.(false);
+});
 
 boot();

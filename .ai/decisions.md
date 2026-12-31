@@ -602,3 +602,84 @@ sole entry point to `#account-dialog`, which now holds all account controls.
 
 ---
 
+## ADR-014 — UX review remediation: shared error banner, confirm-dialog reuse, ARIA downgrade
+
+**Status:** accepted
+**Date:** 2026-12-31
+
+**Context**
+The 2026-12-30 UX review (`.ai/reviews/2026-12-30-ux-review.md`) left
+findings 2–18 open after finding 1 landed with the account-controls work.
+Three of them required a pattern decision rather than a local fix:
+
+- Mutation failures (finding 2) were announced only to the visually-hidden
+  live region, so sighted users saw silent no-ops.
+- Task delete and permanent delete used native `confirm()` while account
+  deletion already used a styled `<dialog>` (finding 10) — inconsistent and
+  unstyled.
+- The auth "tabs" declared `role="tablist"/"tab"` without the supporting
+  tabpanel/roving-tabindex machinery (finding 7) — misdeclared ARIA.
+
+**Decision**
+Frontend-only change (`public/`); no backend, route, or API changes.
+
+1. **Shared visible error toast (finding 2):** a single reusable
+   `#error-toast` (same fixed-bottom shell as `.undo-toast`, danger styling)
+   shown via `showErrorToast()` alongside `announce()` for every mutation
+   failure (status change, restore, permanent delete, undo-restore failure,
+   tag cap). Auto-dismisses after 6 s with a dismiss (×) button; hidden when
+   dropping to the auth view and on a fresh sign-in attempt. Chosen over
+   styling `#list-status` because the failure can happen from any view and
+   must not be overwritten by the list reload that follows.
+2. **Confirm-dialog reuse (finding 10):** one Promise-based
+   `#confirm-dialog` (title, message, Cancel/Confirm; confirm styled
+   `.btn-danger`) replaces native `confirm()` for the irreversible
+   **permanent delete**. The **soft delete** skips confirmation entirely and
+   goes straight to delete + undo toast — the review's own suggestion, since
+   the action is undoable (ADR-009). One dialog, two consistent patterns.
+3. **ARIA downgrade (finding 7):** the auth tabs become two plain toggle
+   buttons with `aria-pressed` (the "segmented control" the visual already
+   suggests). Implementing the full ARIA tabs pattern (tabpanels, roving
+   `tabindex`, arrow keys) was rejected as disproportionate for a two-mode
+   switch with no panels of note.
+
+Also covered (no separate decision needed): session-expiry banner
+`#auth-banner` + both views hidden until `boot()` resolves (finding 6);
+`selectedTagNames` cleared on session boundaries and pruned against
+`allTags` (finding 3); focus restore across re-renders by `data-id` +
+aria-label (finding 4); in-flight guards on submits and Load more
+(finding 5); `.empty-state` card with distinct copy (finding 8);
+`--accent-strong` for selected/pressed text states (finding 9); undo-toast
+hover/focus pause + dismiss (finding 11); minute-precision due chips with
+`.due-chip-overdue` (finding 12); proper pluralization (finding 13);
+export anchors aria-disabled in trash mode since export is
+active-tasks-only (finding 14, per ADR-012 — chosen over re-syncing hrefs
+the anchors can never legitimately use in trash); 20-tag-cap announcement +
+`role="group"` on the tag filter row (finding 15); client-side auth
+validation with focus-to-invalid (finding 16); `renderTasks` branch
+simplification (finding 18).
+
+**Rationale**
+- Reuses existing patterns (`.form-error` styling, `.undo-toast` shell,
+  native `<dialog>`, `hidden` toggling) — no new dependencies, no build
+  step, stays CSP-clean (textContent/DOM APIs only).
+- Export-disabled-in-trash avoids stale-href bugs at the root rather than
+  patching them per load path.
+- **Finding 17 (orphan tags on failed save):** the create→link and
+  edit→PATCH flows resolve/create tags *before* the task mutation, so a
+  failed save can orphan newly created tags. Accepted tradeoff — tag
+  creation is idempotent and cheap, orphans are invisible to task queries,
+  and reordering (PATCH first, then tags) would complicate the full-replace
+  semantics of ADR-011. Documented here and in code comments.
+
+**Consequences**
+- Two new fixed-position toasts share styling; both are dismissible and
+  time-bounded, so they cannot permanently obscure the UI.
+- The confirm dialog is modal and Promise-based; Cancel, Escape, and
+  backdrop cancel all resolve false.
+- Auth tab buttons lose the (never-functional) tab metaphor; CSS selectors
+  moved from `[role="tab"]` to plain `button` with `[aria-pressed]`.
+- `overflow-x: hidden` on body (finding 18) kept as-is.
+
+---
+

@@ -22,13 +22,21 @@
   </header>
 
   <main>
-    <!-- Auth view: login / register -->
-    <section id="auth-view" aria-labelledby="auth-heading">
+    <!-- Auth view: login / register. Both views start hidden; boot() shows
+         the right one after GET /api/auth/me, so signed-in users never see
+         a login-form flash (ux-review finding 6). -->
+    <section id="auth-view" aria-labelledby="auth-heading" hidden>
       <h2 id="auth-heading" tabindex="-1">Sign in</h2>
 
-      <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
-        <button type="button" id="tab-login" role="tab" aria-selected="true" aria-controls="login-form">Log in</button>
-        <button type="button" id="tab-register" role="tab" aria-selected="false" aria-controls="register-form">Register</button>
+      <!-- Session-expiry banner (ux-review finding 6): shown by
+           dropToAuthView(); role="status" so AT users hear it too. -->
+      <p class="form-error" id="auth-banner" role="status" hidden></p>
+
+      <!-- Toggle buttons, not an ARIA tablist (ux-review finding 7): the
+           full tab pattern (tabpanels, roving tabindex) was never wired. -->
+      <div class="auth-tabs" aria-label="Authentication mode">
+        <button type="button" id="tab-login" aria-pressed="true">Log in</button>
+        <button type="button" id="tab-register" aria-pressed="false">Register</button>
       </div>
 
       <form id="login-form" novalidate>
@@ -144,7 +152,7 @@
 
       <!-- Tag filter chips (m8.4 / ADR-011): toggles joined into the tags=
            list param; hidden while the trash view is shown. -->
-      <div id="tag-filter-row" class="tag-filter-row" aria-label="Filter tasks by tags" hidden></div>
+      <div id="tag-filter-row" class="tag-filter-row" role="group" aria-label="Filter tasks by tags" hidden></div>
 
       <p id="list-status" class="list-status" role="status">Loading…</p>
       <div class="list-view-switch">
@@ -274,11 +282,33 @@
   </dialog>
 
   <!-- Undo toast after delete (m8.2 / ADR-009): hidden div toggled with
-       the hidden attribute; textContent only, CSP-clean. -->
+       the hidden attribute; textContent only, CSP-clean. The auto-dismiss
+       timer pauses on hover/focus (ux-review finding 11); the × button
+       dismisses without restoring. -->
   <div id="undo-toast" class="undo-toast" hidden>
     <span id="undo-toast-text"></span>
     <button type="button" id="undo-btn" class="btn btn-ghost">Undo</button>
+    <button type="button" id="undo-dismiss-btn" class="undo-toast-dismiss" aria-label="Dismiss notification">×</button>
   </div>
+
+  <!-- Shared error toast (ux-review finding 2): visible counterpart to
+       announce() for mutation failures, so sighted users see what failed. -->
+  <div id="error-toast" class="undo-toast error-toast" role="status" hidden>
+    <span id="error-toast-text"></span>
+    <button type="button" id="error-toast-dismiss" class="undo-toast-dismiss" aria-label="Dismiss notification">×</button>
+  </div>
+
+  <!-- Generic confirm dialog (ux-review finding 10 / ADR-014): replaces
+       native confirm() for destructive task actions; Promise-based via
+       confirmDialog(). -->
+  <dialog id="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
+    <h2 id="confirm-dialog-title">Confirm</h2>
+    <p id="confirm-dialog-message"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirm-cancel" class="btn btn-ghost">Cancel</button>
+      <button type="button" id="confirm-ok" class="btn btn-danger">Confirm</button>
+    </div>
+  </dialog>
 
   <!-- Announcements for screen readers -->
   <div id="live-region" class="visually-hidden" aria-live="polite"></div>
